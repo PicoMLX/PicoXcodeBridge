@@ -125,6 +125,25 @@ Only enabled profiles are published. The manifest contains no executable, argume
   - A request body may be at most 32 MB.
 - **Errors.** If the child exits, its pending requests get a JSON-RPC error with code -32002 that quotes the child's last stderr line. Unknown sessions get 404 with code -32001.
 
+## Which Xcode the bridge reaches
+
+`xcrun mcpbridge` connects to the Xcode that `xcode-select` chose, and Xcode and Xcode-beta share one bundle identifier. Before it starts an Xcode session's child, the bridge checks which copies are running:
+
+- **The selected Xcode is running, or none is.** The bridge leaves the choice to `xcrun`. With no copy running, headless Xcode can still serve the tools.
+- **Only other copies are running**, for example Xcode-beta while Xcode.app is selected, or any Xcode while the Command Line Tools are selected. The bridge sets `DEVELOPER_DIR` to the running copy, so `xcrun` runs that copy's own `mcpbridge`, and `MCP_XCODE_PID` to its process. Of several copies, it takes the one launched last. The menu then shows, for example, "Xcode-beta: reachable (not the selected Xcode)".
+- **`DEVELOPER_DIR` or `MCP_XCODE_PID` is already set** in the bridge's environment. The bridge doesn't change either one.
+
+`mcpbridge` serves one of two tool sets, depending on what it connects to:
+
+| Connected to | How | Tools target | Tools only this set lists |
+|---|---|---|---|
+| Headless Xcode Service | Headless mode on (`sudo xcrun mcp-server enable`), no `MCP_XCODE_PID` | A workspace: `workspaceIdentifier` | `XcodeListWorkspaces`, `XcodeOpenWorkspace`, `XcodeCloseWorkspace`, `XcodeNewProject` |
+| The Xcode app | `MCP_XCODE_PID` | A window: `tabIdentifier` | `XcodeListWindows`, `XcodeGetCurrentFile`, `XcodeListNavigatorIssues` |
+
+Xcode 27.2 (`mcpbridge` 25464) lists 54 and 53 tools. Its log names the choice: `Starting bridge (router) … from headless XcodeService` or `Starting bridge (passthrough) … from MCP_XCODE_PID`. Not yet tested: headless mode off and no `MCP_XCODE_PID`, and a Mac with two copies of Xcode.
+
+`MCP_XCODE_SESSION_ID` ("a UUID identifying an Xcode tool session") is left unset. Setting it changed nothing a client can see: the same initialize result and tool list, with the ID only in `mcpbridge`'s log.
+
 ## Security
 
 - **Localhost only.** The bridge listens on `127.0.0.1` and on nothing else.
@@ -212,13 +231,29 @@ These need the team's signing, which the repository's own checks don't use:
 
 If the registered group turns out to be a problem, the fallback is a team-prefixed group, `TPKP4XK352.com.starlingprotocol.xcode-bridge`. That needs no profile. The bridge would write its port and token to a file in that group's container.
 
+## Troubleshooting
+
+- **Which Xcode did a session reach?** Watch `mcpbridge`'s log while Pico connects:
+
+  ```bash
+  log stream --style compact --predicate 'process == "mcpbridge" AND subsystem == "com.apple.IDEIntelligenceChat"'
+  ```
+
+- **Did Xcode ask for an approval, and what did it decide?** Xcode logs its decisions, with the values redacted. The prompts themselves are in Xcode's MCP menu-bar item.
+
+  ```bash
+  log stream --level debug --style compact --predicate 'process == "Xcode" OR process == "agentfileaccesssupervisor"'
+  ```
+
+- **A headless Xcode Service is running that nobody needs.** `xcrun mcp-server status` shows it, and `xcrun mcp-server stop` ends it. A client starts it when headless mode is on and connects without `MCP_XCODE_PID`.
+
 ## Layout
 
 ```
 Package.swift                    the package: XcodeBridgeCore, FakeMCPServer and the tests
 Sources/XcodeBridgeCore/
   BridgeServer.swift   HTTP: routing, the Host, Origin and token checks, SSE responses, ports
-  MCPSession.swift     sessions, the child process, line framing, JSON-RPC routing fields
+  MCPSession.swift     sessions, the child process and the Xcode it reaches, line framing, JSON-RPC routing fields
   Discovery.swift      the legacy and versioned app-group contracts with Pico and the token
   BridgeProfiles.swift locally configured stdio servers and validation
 Tests/FakeMCPServer/main.swift   the stdio MCP server the tests launch

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import os
 import Synchronization
@@ -189,6 +190,85 @@ private final class ChildExit: Sendable {
             }
             if let status { continuation.resume(returning: status) }
         }
+    }
+}
+
+// MARK: - Which Xcode
+
+/// A running copy of the Xcode app.
+///
+/// `xcrun mcpbridge` connects to the Xcode that `xcode-select` picks. When that copy isn't running
+/// but another is, for example Xcode-beta while Xcode.app is selected, the child would start the
+/// selected Xcode instead of using the one the user has open. The bridge points it at the running
+/// copy instead.
+public struct RunningXcode: Sendable, Equatable {
+    public let bundleURL: URL
+    public let pid: Int32
+    public let launchDate: Date?
+
+    public init(bundleURL: URL, pid: Int32, launchDate: Date? = nil) {
+        self.bundleURL = bundleURL
+        self.pid = pid
+        self.launchDate = launchDate
+    }
+
+    /// "Xcode-beta" for `/Applications/Xcode-beta.app`.
+    public var name: String { bundleURL.deletingPathExtension().lastPathComponent }
+
+    public var developerDirectory: URL {
+        bundleURL.appending(path: "Contents/Developer", directoryHint: .isDirectory)
+    }
+
+    /// `DEVELOPER_DIR` makes `xcrun` run this copy's own `mcpbridge`, and `MCP_XCODE_PID` connects
+    /// that to this app. With `MCP_XCODE_PID`, `mcpbridge` talks to the app directly even when
+    /// headless mode is on, so its tools target windows (`tabIdentifier`), not workspaces.
+    public var environment: [String: String] {
+        ["DEVELOPER_DIR": developerDirectory.path, "MCP_XCODE_PID": String(pid)]
+    }
+
+    /// Xcode and Xcode-beta share a bundle identifier, so the copies are told apart by path.
+    public static func all() -> [RunningXcode] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dt.Xcode").compactMap { app in
+            guard !app.isTerminated, let bundleURL = app.bundleURL else { return nil }
+            return RunningXcode(bundleURL: bundleURL, pid: app.processIdentifier, launchDate: app.launchDate)
+        }
+    }
+
+    /// The developer directory `xcrun` uses: `DEVELOPER_DIR`, or the one `xcode-select` chose.
+    public static func selectedDeveloperDirectory() -> URL? {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/xcode-select")
+        process.arguments = ["-p"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard process.terminationStatus == 0, path.hasPrefix("/") else { return nil }
+        return URL(filePath: path, directoryHint: .isDirectory)
+    }
+
+    /// The copy to point the child at, or nil to leave the choice to `xcrun`. That's when the
+    /// selected Xcode runs, and when no copy runs, since headless Xcode can still serve the tools.
+    /// Of several other copies, the one launched last is most likely the one in use.
+    public static func redirect(selected: URL?, among running: [RunningXcode]) -> RunningXcode? {
+        func key(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+        if let selected, running.contains(where: { key($0.developerDirectory) == key(selected) }) { return nil }
+        return running.max { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) }
+    }
+
+    /// The environment for an Xcode session's child: `environment` as given (nil inherits the
+    /// bridge's), pointed at a running copy when `redirect` picks one.
+    static func childEnvironment(_ environment: [String: String]?) -> [String: String]? {
+        let base = environment ?? ProcessInfo.processInfo.environment
+        // An Xcode named on purpose, for example while developing the bridge, wins.
+        guard base["DEVELOPER_DIR"] == nil, base["MCP_XCODE_PID"] == nil,
+              let target = redirect(selected: selectedDeveloperDirectory(), among: all())
+        else { return environment }
+        log.info("the selected Xcode isn't running; using \(target.bundleURL.path, privacy: .public), pid \(target.pid)")
+        return base.merging(target.environment) { _, new in new }
     }
 }
 
@@ -549,7 +629,7 @@ actor SessionStore {
         }
         // BridgeConfiguration.childEnvironment historically replaces Xcode's entire environment.
         // Preserve that contract; additional profiles use documented overrides of the inherited one.
-        let environment = profile.id == "xcode" ? profile.environment
+        let environment = profile.id == "xcode" ? RunningXcode.childEnvironment(profile.environment)
             : profile.environment.map { ProcessInfo.processInfo.environment.merging($0) { _, value in value } }
         guard !isStopping else { throw .tooManySessions }
         let child: StdioChild

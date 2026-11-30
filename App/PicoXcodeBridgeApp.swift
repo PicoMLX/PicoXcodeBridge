@@ -90,6 +90,8 @@ final class BridgeController {
     private(set) var port: Int?
     private(set) var clientCount = 0
     private(set) var xcode: Discovery.XcodeState?
+    /// The running copy sessions go to because the selected Xcode isn't running, such as Xcode-beta.
+    private(set) var redirectedXcode: String?
     private(set) var serverFailed = false
     private(set) var lastError: String?
     private(set) var loginItemStatus = SMAppService.mainApp.status
@@ -123,7 +125,8 @@ final class BridgeController {
     var xcodeDescription: String {
         switch xcode {
         case nil: "Xcode: checking…"
-        case .reachable: "Xcode: reachable"
+        case .reachable:
+            if let redirectedXcode { "\(redirectedXcode): reachable (not the selected Xcode)" } else { "Xcode: reachable" }
         case .notRunning: "Xcode: not running"
         case .unavailable: "Xcode: no mcpbridge (needs Xcode 26.3 or later)"
         }
@@ -281,18 +284,26 @@ final class BridgeController {
         if loginItemStatus != .enabled { setLaunchesAtLogin(true) }
     }
 
-    /// Xcode is reachable when `mcpbridge` exists and Xcode runs, as an app or headless.
+    /// Xcode is reachable when `mcpbridge` exists and Xcode runs, as an app or headless. When the
+    /// selected Xcode isn't running but another copy is, sessions go to that copy, so it counts.
     private func monitorXcode() async {
         let hasMCPBridge = await Tool.run(["--find", "mcpbridge"]).status == 0
         while !Task.isCancelled {
+            let running = RunningXcode.all()
+            let selected = await Task.detached { RunningXcode.selectedDeveloperDirectory() }.value
+            let redirect = RunningXcode.redirect(selected: selected, among: running)
             let state: Discovery.XcodeState
-            if !hasMCPBridge {
+            if let redirect {
+                let mcpbridge = redirect.developerDirectory.appending(path: "usr/bin/mcpbridge")
+                state = FileManager.default.isExecutableFile(atPath: mcpbridge.path) ? .reachable : .unavailable
+            } else if !hasMCPBridge {
                 state = .unavailable
-            } else if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dt.Xcode").isEmpty {
+            } else if !running.isEmpty {
                 state = .reachable
             } else {
                 state = await Tool.headlessXcodeIsRunning() ? .reachable : .notRunning
             }
+            redirectedXcode = redirect?.name
             if state != xcode {
                 xcode = state
                 discovery.publish(xcode: state)
