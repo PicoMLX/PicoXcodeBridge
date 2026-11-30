@@ -76,7 +76,8 @@ For example:
 
 - IDs are unique lowercase ASCII letters, digits, hyphens or underscores, at most 64 characters. `xcode` is reserved.
 - Executables use absolute paths. Arguments are passed literally, without a shell. Paths may need adjusting for apps installed outside `/Applications`.
-- Optional `environment` is a string-to-string dictionary that overrides the companion's inherited environment, including `PATH` if supplied. A menu-bar app may have a different `PATH` from Terminal; use absolute paths for interpreters and installed server binaries.
+- Each profile's server gets the companion's environment with the `PATH` your shell sets in Terminal. The companion reads it once, with `$SHELL -i -l -c`, when the first profile session starts, and gives up after 5 seconds. A menu-bar app otherwise gets launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, and a server that is a `#!/usr/bin/env node` script, or one that starts `npx` or `uvx`, wouldn't find them. The `executable` itself still needs an absolute path.
+- Optional `environment` is a string-to-string dictionary that overrides that environment, including `PATH` if supplied.
 - Commands can only be changed in the local file. No HTTP endpoint installs, enables or configures a command. Enabling a profile authorizes launching that configured server when an authenticated client starts an MCP session.
 - Nothing downloads npm/Python packages or installs additional applications. For community servers such as Blender or Chrome DevTools, install the server and its runtime separately, then configure their local executable and arguments.
 - At most 32 additional profiles are accepted. The existing global session limit applies across all profiles.

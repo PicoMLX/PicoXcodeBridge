@@ -631,7 +631,7 @@ actor SessionStore {
         // BridgeConfiguration.childEnvironment historically replaces Xcode's entire environment.
         // Preserve that contract; additional profiles use documented overrides of the inherited one.
         let environment = profile.id == "xcode" ? RunningXcode.childEnvironment(profile.environment)
-            : profile.environment.map { ProcessInfo.processInfo.environment.merging($0) { _, value in value } }
+            : profile.childEnvironment()
         guard !isStopping else { throw .tooManySessions }
         let child: StdioChild
         do {
