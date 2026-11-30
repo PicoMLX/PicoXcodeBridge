@@ -890,6 +890,31 @@ struct LoginShellPATHTests {
         #expect(BridgeProfile.readLoginShellPATH(shell: fake) == "/opt/homebrew/bin:/usr/bin:/bin")
     }
 
+    @Test func keepsAPATHThatStartsWithARelativeOrEmptyEntry() throws {
+        for path in [".:/opt/homebrew/bin:/usr/bin:/bin", ":/opt/homebrew/bin:/usr/bin"] {
+            let fake = try shell("""
+                PATH='\(path)'; export PATH
+                [ "$1" = "-i" ] && [ "$2" = "-l" ] && [ "$3" = "-c" ] && eval "$4"
+                """)
+            defer { try? FileManager.default.removeItem(at: fake) }
+            #expect(BridgeProfile.readLoginShellPATH(shell: fake) == path)
+        }
+    }
+
+    @Test func aJobTheProfileLeavesRunningDoesNotDelayIt() throws {
+        // The job keeps the shell's stdout open after the shell exits.
+        let fake = try shell("""
+            /bin/sleep 3 &
+            echo "a profile that prints"
+            PATH=/opt/homebrew/bin:/usr/bin:/bin; export PATH
+            eval "$4"
+            """)
+        defer { try? FileManager.default.removeItem(at: fake) }
+        let start = ContinuousClock.now
+        #expect(BridgeProfile.readLoginShellPATH(shell: fake) == "/opt/homebrew/bin:/usr/bin:/bin")
+        #expect(ContinuousClock.now - start < .milliseconds(900))
+    }
+
     @Test func givesUpOnAShellThatFailsOrHangs() throws {
         let failing = try shell("exit 3")
         let hanging = try shell("sleep 30")

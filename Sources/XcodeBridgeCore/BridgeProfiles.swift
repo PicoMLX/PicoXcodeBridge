@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// A stdio server selected locally by the user. HTTP requests can select a profile, never a command.
 public struct BridgeProfile: Codable, Sendable, Equatable, Identifiable {
@@ -56,45 +55,36 @@ extension BridgeProfile {
 
     /// Runs `shell -i -l -c` and returns the PATH it sets: the one Terminal has. Interactive as well
     /// as login, like VS Code's shell environment, because many setups add Homebrew's `bin` in
-    /// `.zshrc`, which a login shell alone doesn't read. A marker separates the value from anything
-    /// the shell's startup files print. A shell that hasn't exited after `timeout` is killed.
+    /// `.zshrc`, which a login shell alone doesn't read. A shell that hasn't exited after `timeout`
+    /// is killed.
+    ///
+    /// The shell writes PATH to a file of its own and its output goes to /dev/null, so what its
+    /// startup files print can't mix into the value, and what they start in the background can't
+    /// keep the bridge reading after the shell exits.
     static func readLoginShellPATH(shell: URL, timeout: Duration = .seconds(5)) -> String? {
-        let marker = "__PICO_BRIDGE_PATH__"
+        let file = FileManager.default.temporaryDirectory.appending(path: "pico-bridge-path-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
         let process = Process()
         process.executableURL = shell
-        process.arguments = ["-i", "-l", "-c", "printf '\\n\(marker)%s' \"$PATH\""]
+        process.arguments = ["-i", "-l", "-c", "printf '%s' \"$PATH\" > \"$PICO_BRIDGE_PATH_FILE\""]
+        process.environment = ProcessInfo.processInfo.environment.merging(["PICO_BRIDGE_PATH_FILE": file.path]) { _, new in new }
         process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        let output = Pipe()
-        process.standardOutput = output
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
         do { try process.run() } catch { return nil }
 
-        // Read while the shell runs, so a chatty profile can't fill the pipe and stall it, and stop
-        // waiting for the end of the output soon after the exit: something the profile started in
-        // the background may keep the pipe open.
-        let collected = Mutex(Data())
-        let readerDone = DispatchSemaphore(value: 0)
-        let reading = output.fileHandleForReading
-        Thread.detachNewThread {
-            while case let chunk = reading.availableData, !chunk.isEmpty {
-                collected.withLock { $0.append(chunk) }
-            }
-            readerDone.signal()
-        }
         let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
         guard exited.wait(timeout: .now() + seconds) == .success else {
             kill(process.processIdentifier, SIGKILL)
             return nil
         }
-        _ = readerDone.wait(timeout: .now() + 1)
-        guard process.terminationStatus == 0 else { return nil }
-
-        let text = String(decoding: collected.withLock { $0 }, as: UTF8.self)
-        guard let range = text.range(of: marker, options: .backwards) else { return nil }
-        let path = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard path.hasPrefix("/"), !path.contains("\n") else { return nil }
+        // A PATH may start with a relative or empty entry, such as `.:/opt/homebrew/bin`, so only
+        // check that the shell wrote one line.
+        guard process.terminationStatus == 0, let path = try? String(contentsOf: file, encoding: .utf8),
+              !path.isEmpty, !path.contains(where: \.isNewline), !path.contains("\0")
+        else { return nil }
         return path
     }
 }
