@@ -942,3 +942,75 @@ struct LoginShellPATHTests {
         #expect(environment["MARKER"] == "1")
     }
 }
+
+// MARK: - Xcode skills
+
+@Suite(.timeLimit(.minutes(1)))
+struct XcodeSkillsTests {
+    /// A container folder of its own, removed afterwards.
+    private func withContainer(_ body: (URL) async throws -> Void) async throws {
+        let container = FileManager.default.temporaryDirectory.appending(path: "skills-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+        try await body(container)
+    }
+
+    /// FakeMCPServer standing in for `xcrun agent skills export`: writes the named skills.
+    private func exporter(skills: [String], failing: Bool = false) -> [String] {
+        [Fixtures.fakeServer.path, "export-skills"] + skills + (failing ? ["--fail"] : [])
+    }
+
+    private func entries(_ folder: URL) throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+    }
+
+    @Test func exportsIntoTheFolderPicoReads() async throws {
+        try await withContainer { container in
+            let folder = XcodeSkills.folder(in: container)
+            #expect(folder.lastPathComponent == "XcodeSkills")
+            #expect(XcodeSkills.count(in: folder) == 0)
+            let count = try await XcodeSkills.export(to: folder, command: exporter(skills: ["alpha", "beta"]))
+            #expect(count == 2)
+            #expect(try entries(folder) == ["alpha", "beta"])
+            #expect(XcodeSkills.count(in: folder) == 2)
+            // Nothing left over next to it.
+            #expect(try entries(container) == ["XcodeSkills"])
+        }
+    }
+
+    @Test func aNewExportReplacesTheOldOneAndChangesItsDate() async throws {
+        try await withContainer { container in
+            let folder = XcodeSkills.folder(in: container)
+            try await XcodeSkills.export(to: folder, command: exporter(skills: ["alpha", "stale"]))
+            let past = Date(timeIntervalSinceNow: -3600)
+            try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: folder.path)
+
+            try await XcodeSkills.export(to: folder, command: exporter(skills: ["alpha", "gamma"]))
+            #expect(try entries(folder) == ["alpha", "gamma"])
+            let modified = try #require(try FileManager.default.attributesOfItem(atPath: folder.path)[.modificationDate] as? Date)
+            #expect(modified > past.addingTimeInterval(60))
+            #expect(try entries(container) == ["XcodeSkills"])
+        }
+    }
+
+    @Test func aFailedExportKeepsThePreviousOne() async throws {
+        try await withContainer { container in
+            let folder = XcodeSkills.folder(in: container)
+            try await XcodeSkills.export(to: folder, command: exporter(skills: ["alpha"]))
+
+            await #expect(throws: XcodeSkills.ExportError.self) {
+                try await XcodeSkills.export(to: folder, command: exporter(skills: ["half"], failing: true))
+            }
+            do {
+                try await XcodeSkills.export(to: folder, command: exporter(skills: ["half"], failing: true))
+            } catch {
+                #expect(error.localizedDescription == "error: No running Xcode found.")
+            }
+            await #expect(throws: XcodeSkills.ExportError.self) {
+                try await XcodeSkills.export(to: folder, command: exporter(skills: []))
+            }
+            #expect(try entries(folder) == ["alpha"])
+            #expect(try entries(container) == ["XcodeSkills"])
+        }
+    }
+}

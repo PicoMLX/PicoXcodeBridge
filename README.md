@@ -145,6 +145,21 @@ Xcode 27.2 (`mcpbridge` 25464) lists 54 and 53 tools. Its log names the choice: 
 
 `MCP_XCODE_SESSION_ID` ("a UUID identifying an Xcode tool session") is left unset. Setting it changed nothing a client can see: the same initialize result and tool list, with the ID only in `mcpbridge`'s log.
 
+## Xcode's skills for Pico
+
+Xcode 27 ships agent skills Apple writes, such as `swiftui-specialist`, `app-intents-specialist`, `swiftui-whats-new-27` and `xctrace`: SKILL.md folders, most with a `references/` folder. `xcrun agent skills export` writes them out; a sandboxed Pico can't run it.
+
+**Export Xcode Skills for Pico** in the menu runs that export (for the same Xcode a session would reach) and puts the skills where Pico reads them:
+
+```
+~/Library/Group Containers/group.com.starlingprotocol.pico/XcodeSkills/<skill>/SKILL.md
+```
+
+- The folder is the contract with Pico, like the `xcodeBridge.*` keys; `XcodeSkills` in `Sources/XcodeBridgeCore/XcodeSkills.swift` defines it.
+- The export goes to a new folder next to `XcodeSkills`, which then replaces it. Pico never reads half an export, skills a newer Xcode dropped go away, and the folder's modification date changes, which tells Pico to read it again. A failed export leaves the previous one.
+- It runs only when chosen in the menu. The export needs a running Xcode and launches the selected one if none runs. With Xcode running it takes well under a second; Xcode 27.2 exports 11 skills, about 900 KB.
+- The skills come from the user's own Xcode. Neither the bridge nor Pico ships them.
+
 ## Security
 
 - **Localhost only.** The bridge listens on `127.0.0.1` and on nothing else.
@@ -157,6 +172,7 @@ Xcode 27.2 (`mcpbridge` 25464) lists 54 and 53 tools. Its log names the choice: 
 
 The menu-bar item shows:
 - how many additional server profiles are enabled;
+- how many of Xcode's skills are exported for Pico;
 - whether Xcode is reachable;
 - how many clients are connected;
 - the port the bridge listens on.
@@ -164,6 +180,7 @@ The menu-bar item shows:
 It has these items:
 - **Open at Login**, which uses `SMAppService.mainApp`. The first launch from an Applications folder turns it on; builds run from elsewhere never do.
 - **Open Server Profiles…** and **Reload Server Profiles**.
+- **Export Xcode Skills for Pico**; see [Xcode's skills for Pico](#xcodes-skills-for-pico).
 - **Reset Token**, ending sessions across every profile.
 - **Open Logs**, which runs `xcrun mcp-server show-logs` and opens the file it writes.
 - **Quit**, which stops accepting sessions and waits for the launched server processes to terminate before the app exits.
@@ -178,9 +195,9 @@ swift build
 swift test
 ```
 
-The unit tests launch `FakeMCPServer` (`Tests/FakeMCPServer`) in place of `xcrun mcpbridge`, so they don't need Xcode. They cover routing, the token, Host and Origin checks, SSE forwarding and progress ordering, the GET stream, cancellation, DELETE, the idle timeout, a crashing child, heartbeats, large messages, port fallback, profile routing and isolation, profile configuration validation, and versioned discovery.
+The unit tests launch `FakeMCPServer` (`Tests/FakeMCPServer`) in place of `xcrun mcpbridge` and `xcrun agent skills export`, so they don't need Xcode. They cover routing, the token, Host and Origin checks, SSE forwarding and progress ordering, the GET stream, cancellation, DELETE, the idle timeout, a crashing child, heartbeats, large messages, port fallback, profile routing and isolation, profile configuration validation, versioned discovery, and the skills export.
 
-One integration test runs against the real `xcrun mcpbridge`. It initializes and lists tools only. It doesn't open a project, so it never asks Xcode for approval.
+The integration tests run against the real `xcrun mcpbridge` and `xcrun agent skills export`. They initialize and list tools, and export the skills. None opens a project, so none asks Xcode for approval.
 
 ```bash
 PICO_XCODE_BRIDGE_INTEGRATION=1 swift test --filter XcodeIntegrationTests
@@ -256,8 +273,9 @@ Sources/XcodeBridgeCore/
   BridgeServer.swift   HTTP: routing, the Host, Origin and token checks, SSE responses, ports
   MCPSession.swift     sessions, the child process and the Xcode it reaches, line framing, JSON-RPC routing fields
   Discovery.swift      the legacy and versioned app-group contracts with Pico and the token
-  BridgeProfiles.swift locally configured stdio servers and validation
-Tests/FakeMCPServer/main.swift   the stdio MCP server the tests launch
+  BridgeProfiles.swift locally configured stdio servers, their environment and validation
+  XcodeSkills.swift    exporting Xcode's skills to the folder Pico reads
+Tests/FakeMCPServer/main.swift   the stdio MCP server and skills exporter the tests launch
 Tests/XcodeBridgeCoreTests/      Swift Testing tests
 PicoXcodeBridge.xcodeproj        the app target, which links XcodeBridgeCore
 App/

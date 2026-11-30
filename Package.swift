@@ -4,8 +4,8 @@ import PackageDescription
 // XcodeBridgeCore is the whole bridge: the HTTP side, the sessions and their `xcrun mcpbridge`
 // children, and the discovery contract. The menu-bar app is the "Pico Xcode Bridge" target in
 // PicoXcodeBridge.xcodeproj, which links this library; Xcode archives, signs and notarizes it.
-// FakeMCPServer is a stdio MCP server the tests launch in place of `xcrun mcpbridge`, so the tests
-// never need Xcode.
+// FakeMCPServer is a stdio MCP server the tests launch in place of `xcrun mcpbridge`, and of
+// `xcrun agent skills export`, so the tests never need Xcode.
 let package = Package(
     name: "PicoXcodeBridge",
     // Xcode's `mcpbridge` binary is built for macOS 26.0 (its LC_BUILD_VERSION minos), so the
