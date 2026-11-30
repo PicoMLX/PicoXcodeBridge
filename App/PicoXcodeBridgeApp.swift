@@ -38,7 +38,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         source.resume()
         terminationSignal = source
+        NotificationCenter.default.addObserver(self, selector: #selector(menuBeganTracking(_:)),
+                                               name: NSMenu.didBeginTrackingNotification, object: nil)
         controller.start()
+    }
+
+    @objc private func menuBeganTracking(_ notification: Notification) {
+        // The menu bar extra uses a native menu. Ignore the main menu and its submenus.
+        guard let menu = notification.object as? NSMenu,
+              menu.supermenu == nil, menu !== NSApp.mainMenu else { return }
+        controller.refreshXcodeStatus()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -52,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didBeginTrackingNotification, object: nil)
         controller.publishStopped()
     }
 }
@@ -112,6 +122,9 @@ final class BridgeController {
     private var serverTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
     private var isStopping = false
+    @ObservationIgnored private var workspaceObservers: [NotificationCenter.ObservationToken] = []
+    @ObservationIgnored private var xcodeStatusTask: Task<Void, Never>?
+    @ObservationIgnored private var needsXcodeStatusRefresh = false
 
     private var profilesURL: URL {
         if let path = ProcessInfo.processInfo.environment["PICO_MCP_BRIDGE_CONFIG"] {
@@ -172,7 +185,8 @@ final class BridgeController {
         do { profiles = try BridgeProfileConfiguration.load(from: profilesURL) }
         catch { lastError = "Server profiles: \(error.localizedDescription)" }
         startServer()
-        Task { await monitorXcode() }
+        observeXcode()
+        refreshXcodeStatus()
         addLoginItemOnFirstLaunch()
         if let skillsFolder { xcodeSkillCount = XcodeSkills.count(in: skillsFolder) }
     }
@@ -193,6 +207,7 @@ final class BridgeController {
                 lastError = "Xcode skills: \(error.localizedDescription)"
             }
             isExportingSkills = false
+            refreshXcodeStatus()
         }
     }
 
@@ -203,6 +218,9 @@ final class BridgeController {
         let server = BridgeServer(
             configuration: configuration,
             token: discovery.token(),
+            onXcodeSessionInitialized: { [weak self] in
+                Task { @MainActor in self?.refreshXcodeStatus() }
+            },
             onSessionCountChange: { [weak self] _ in
                 // These tasks can run out of order, so each reads the current count.
                 Task { @MainActor in
@@ -272,6 +290,11 @@ final class BridgeController {
 
     func stop() async {
         isStopping = true
+        let workspace = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { workspace.removeObserver(observer) }
+        workspaceObservers.removeAll()
+        xcodeStatusTask?.cancel()
+        xcodeStatusTask = nil
         discovery.publish(status: .stopped)
         let running = serverTask
         running?.cancel()
@@ -327,45 +350,70 @@ final class BridgeController {
         if loginItemStatus != .enabled { setLaunchesAtLogin(true) }
     }
 
-    /// Xcode is reachable when `mcpbridge` exists and Xcode runs, as an app or headless. When the
-    /// selected Xcode isn't running but another copy is, sessions go to that copy, so it counts.
-    private func monitorXcode() async {
-        let hasMCPBridge = await Tool.run(["--find", "mcpbridge"]).status == 0
-        while !Task.isCancelled {
-            let running = RunningXcode.all()
-            let selected = await Task.detached { RunningXcode.selectedDeveloperDirectory() }.value
-            // The same choice Xcode sessions make: their children inherit this environment.
-            let redirect = RunningXcode.redirect(environment: ProcessInfo.processInfo.environment,
-                                                 selected: selected, among: running)
-            let state: Discovery.XcodeState
-            if let redirect {
-                let mcpbridge = redirect.developerDirectory.appending(path: "usr/bin/mcpbridge")
-                state = FileManager.default.isExecutableFile(atPath: mcpbridge.path) ? .reachable : .unavailable
-            } else if !hasMCPBridge {
-                state = .unavailable
-            } else if !running.isEmpty {
-                state = .reachable
-            } else {
-                state = await Tool.headlessXcodeIsRunning() ? .reachable : .notRunning
+    private func observeXcode() {
+        let workspace = NSWorkspace.shared
+        workspaceObservers = [
+            workspace.notificationCenter.addObserver(of: workspace, for: .didLaunchApplication) { [weak self] message in
+                self?.xcodeApplicationChanged(message.application)
+            },
+            workspace.notificationCenter.addObserver(of: workspace, for: .didTerminateApplication) { [weak self] message in
+                self?.xcodeApplicationChanged(message.application)
+            },
+        ]
+    }
+
+    private func xcodeApplicationChanged(_ application: NSRunningApplication) {
+        guard application.bundleIdentifier == "com.apple.dt.Xcode" else { return }
+        refreshXcodeStatus()
+    }
+
+    func refreshXcodeStatus() {
+        guard !isStopping else { return }
+        loginItemStatus = SMAppService.mainApp.status
+        needsXcodeStatusRefresh = true
+        guard xcodeStatusTask == nil else { return }
+        xcodeStatusTask = Task { [weak self] in
+            while self?.needsXcodeStatusRefresh == true, !Task.isCancelled {
+                self?.needsXcodeStatusRefresh = false
+                let result = await Tool.xcodeStatus()
+                guard let self, !Task.isCancelled else { return }
+                // A launch or quit can supersede a check while a subprocess is running.
+                guard !self.needsXcodeStatusRefresh else { continue }
+                self.redirectedXcode = result.redirectedXcode
+                if result.state != self.xcode {
+                    self.xcode = result.state
+                    self.discovery.publish(xcode: result.state)
+                }
             }
-            redirectedXcode = redirect?.name
-            if state != xcode {
-                xcode = state
-                discovery.publish(xcode: state)
-            }
-            loginItemStatus = SMAppService.mainApp.status
-            try? await Task.sleep(for: .seconds(10))
+            self?.xcodeStatusTask = nil
         }
     }
 }
 
 // MARK: - xcrun
 
-/// Runs `xcrun` for the menu's checks and Open Logs.
+/// Checks Xcode status and runs tools for the menu.
 enum Tool {
     struct Result: Sendable {
         var status: Int32
         var output: String
+    }
+
+    @concurrent
+    static func xcodeStatus() async -> (state: Discovery.XcodeState, redirectedXcode: String?) {
+        let running = RunningXcode.all()
+        let environment = ProcessInfo.processInfo.environment
+        // Use the same selection as a real session, including an alternate running Xcode.
+        if !running.isEmpty, environment["DEVELOPER_DIR"] == nil, environment["MCP_XCODE_PID"] == nil,
+           let redirect = RunningXcode.redirect(environment: environment,
+                                               selected: RunningXcode.selectedDeveloperDirectory(), among: running) {
+            let bridge = redirect.developerDirectory.appending(path: "usr/bin/mcpbridge")
+            let state: Discovery.XcodeState = FileManager.default.isExecutableFile(atPath: bridge.path) ? .reachable : .unavailable
+            return (state, redirect.name)
+        }
+        guard await run(["--find", "mcpbridge"]).status == 0 else { return (.unavailable, nil) }
+        if !running.isEmpty { return (.reachable, nil) }
+        return (await headlessXcodeIsRunning() ? .reachable : .notRunning, nil)
     }
 
     static func run(_ arguments: [String]) async -> Result {

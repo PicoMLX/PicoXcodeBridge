@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import XcodeBridgeCore
 
@@ -140,7 +141,8 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct BridgeServerTests {
     @Test func initializeStartsASessionAndToolsListPassesThrough() async throws {
-        try await withBridge { bridge in
+        let xcodeSessionsInitialized = Mutex(0)
+        try await withBridge(onXcodeSessionInitialized: { xcodeSessionsInitialized.withLock { $0 += 1 } }) { bridge in
             var client = Client(bridge)
             let (response, events) = try await client.post(initializeBody)
             #expect(response.statusCode == 200)
@@ -152,9 +154,11 @@ struct BridgeServerTests {
             #expect(initialize.count == 1)
             #expect(initialize.first?["id"] as? Int == 1)
             #expect(serverInfo(initialize.first)?["name"] as? String == "fake-mcp-server")
+            #expect(xcodeSessionsInitialized.withLock { $0 } == 0)
 
             let (accepted, _) = try await client.data(initializedNotification)
             #expect(accepted.statusCode == 202)
+            #expect(xcodeSessionsInitialized.withLock { $0 } == 1)
 
             let (_, list) = try await client.post(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             let tools = try await list.allMessages().first.flatMap { result($0)?["tools"] as? [[String: Any]] }
@@ -309,9 +313,12 @@ struct BridgeServerTests {
     }
 
     @Test func idleSessionsTimeOutButConnectedOnesDoNot() async throws {
-        try await withBridge(configure: { $0.idleTimeout = .milliseconds(300) }) { bridge in
+        try await withBridge(configure: {
+            $0.idleTimeout = .milliseconds(300)
+            $0.heartbeatInterval = .milliseconds(100)
+        }) { bridge in
             let (idle, idlePID) = try await initializedClient(bridge)
-            let (connected, _) = try await initializedClient(bridge)
+            let (connected, connectedPID) = try await initializedClient(bridge)
             let (_, serverEvents) = try await connected.stream(nil, method: "GET")
 
             #expect(await eventually { kill(idlePID, 0) != 0 })
@@ -320,6 +327,8 @@ struct BridgeServerTests {
             #expect(await bridge.server.sessionCount == 1)
             #expect(try await connected.post(#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#).0.statusCode == 200)
             serverEvents.cancel()
+            #expect(await eventually { kill(connectedPID, 0) != 0 })
+            #expect(await eventually { await bridge.server.sessionCount == 0 })
         }
     }
 
@@ -347,6 +356,11 @@ struct BridgeServerTests {
             // The next heartbeat fails to write, which ends the stream.
             #expect(await eventually { await pendingCount(bridge, client) == 0 })
             #expect(await bridge.server.sessionCount == 1)
+
+            let (_, reopened) = try await client.stream(nil, method: "GET")
+            #expect(try await reopened.next() == .comment("open"))
+            #expect(try await reopened.next() == .comment("keepalive"))
+            reopened.cancel()
         }
     }
 
@@ -409,9 +423,10 @@ final class TestBridge: Sendable {
     let token: String
     private let task: Task<Void, any Error>
 
-    init(configuration: BridgeConfiguration) async throws {
+    init(configuration: BridgeConfiguration, onXcodeSessionInitialized: @escaping @Sendable () -> Void = {}) async throws {
         let token = Discovery.makeToken()
-        let server = BridgeServer(configuration: configuration, token: token)
+        let server = BridgeServer(configuration: configuration, token: token,
+                                  onXcodeSessionInitialized: onXcodeSessionInitialized)
         let (ports, continuation) = AsyncStream<Int>.makeStream()
         let task = Task {
             defer { continuation.finish() }
@@ -437,13 +452,14 @@ final class TestBridge: Sendable {
 /// Runs `body` against a bridge whose sessions launch the fake MCP server.
 func withBridge(
     configure: (inout BridgeConfiguration) -> Void = { _ in },
+    onXcodeSessionInitialized: @escaping @Sendable () -> Void = {},
     _ body: (TestBridge) async throws -> Void
 ) async throws {
     var configuration = BridgeConfiguration(ports: [0])
     configuration.childExecutable = Fixtures.fakeServer
     configuration.childArguments = []
     configure(&configuration)
-    let bridge = try await TestBridge(configuration: configuration)
+    let bridge = try await TestBridge(configuration: configuration, onXcodeSessionInitialized: onXcodeSessionInitialized)
     do {
         try await body(bridge)
     } catch {

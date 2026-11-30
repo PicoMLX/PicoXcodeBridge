@@ -399,6 +399,8 @@ actor MCPSession {
     private let profileName: String
     private let child: StdioChild
     private let heartbeatInterval: Duration
+    private let idleTimeout: Duration
+    private let onIdleExpiry: @Sendable (String) async -> Void
     private let onExit: @Sendable (String) async -> Void
 
     private struct Stream {
@@ -418,27 +420,33 @@ actor MCPSession {
     private(set) var lastActivity = ContinuousClock.now
     private(set) var isClosed = false
     private var heartbeat: Task<Void, Never>?
+    private var idleExpiry: Task<Void, Never>?
     private var pumpTask: Task<Void, Never>?
 
-    init(id: String, child: StdioChild, profile: BridgeProfile, heartbeatInterval: Duration, onExit: @escaping @Sendable (String) async -> Void) {
+    init(
+        id: String,
+        child: StdioChild,
+        profile: BridgeProfile,
+        heartbeatInterval: Duration,
+        idleTimeout: Duration,
+        onIdleExpiry: @escaping @Sendable (String) async -> Void,
+        onExit: @escaping @Sendable (String) async -> Void
+    ) {
         self.id = id
         self.childPID = child.pid
         self.profileID = profile.id
         self.profileName = profile.name
         self.child = child
         self.heartbeatInterval = heartbeatInterval
+        self.idleTimeout = idleTimeout
+        self.onIdleExpiry = onIdleExpiry
         self.onExit = onExit
     }
 
-    /// Starts reading the child's output and sending heartbeats.
+    /// Starts reading the child's output and sets the initial idle deadline.
     func start() {
         pumpTask = Task { await pump() }
-        heartbeat = Task { [weak self, heartbeatInterval] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: heartbeatInterval)
-                await self?.beat()
-            }
-        }
+        updateTimers()
     }
 
     var hasOpenStreams: Bool { !pending.isEmpty || serverStream != nil }
@@ -464,6 +472,7 @@ actor MCPSession {
             guard case .cancelled = termination else { return }
             Task { await self?.requestStreamDropped(requestID, token: token) }
         }
+        updateTimers()
         child.send(line)
         return .stream(stream)
     }
@@ -476,6 +485,7 @@ actor MCPSession {
         child.send(line)
         // The child won't answer a cancelled request, so its stream would never end.
         if let cancelled { finishRequest(cancelled) }
+        updateTimers()
         return true
     }
 
@@ -493,6 +503,7 @@ actor MCPSession {
         }
         for line in backlog { continuation.yield(SSE.event(line)) }
         backlog.removeAll()
+        updateTimers()
         return stream
     }
 
@@ -501,6 +512,9 @@ actor MCPSession {
         guard !isClosed else { return }
         isClosed = true
         heartbeat?.cancel()
+        heartbeat = nil
+        idleExpiry?.cancel()
+        idleExpiry = nil
         for entry in pending.values { entry.continuation.finish() }
         pending.removeAll()
         progressTokens.removeAll()
@@ -522,7 +536,9 @@ actor MCPSession {
     }
 
     private func receive(_ line: Data) {
+        guard !isClosed else { return }
         lastActivity = .now
+        defer { updateTimers() }
         guard let message = JSONRPCMessage(line) else {
             log.error("session \(self.id, privacy: .public): dropped a line that isn't JSON-RPC")
             return
@@ -581,15 +597,52 @@ actor MCPSession {
         pending.removeValue(forKey: requestID)
         progressTokens = progressTokens.filter { $0.value != requestID }
         lastActivity = .now
+        updateTimers()
     }
 
     private func serverStreamDropped(token: UUID) {
         guard serverStream?.token == token else { return }
         serverStream = nil
         lastActivity = .now
+        updateTimers()
+    }
+
+    /// Keep exactly one kind of timer armed. The session actor checks stream state and closes
+    /// the child in the same turn, so a new request cannot slip between eligibility and expiry.
+    private func updateTimers() {
+        guard !isClosed else { return }
+        idleExpiry?.cancel()
+        idleExpiry = nil
+        if hasOpenStreams {
+            guard heartbeat == nil else { return }
+            heartbeat = Task { [weak self, heartbeatInterval] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: heartbeatInterval) }
+                    catch { return }
+                    await self?.beat()
+                }
+            }
+        } else {
+            heartbeat?.cancel()
+            heartbeat = nil
+            let deadline = lastActivity + idleTimeout
+            idleExpiry = Task { [weak self] in
+                do { try await Task.sleep(until: deadline) }
+                catch { return }
+                await self?.expireIdle()
+            }
+        }
+    }
+
+    private func expireIdle() async {
+        guard !Task.isCancelled, !isClosed, !hasOpenStreams else { return }
+        idleExpiry = nil
+        close()
+        await onIdleExpiry(id)
     }
 
     private func beat() {
+        guard !Task.isCancelled else { return }
         for entry in pending.values { entry.continuation.yield(SSE.heartbeat) }
         serverStream?.continuation.yield(SSE.heartbeat)
     }
@@ -643,9 +696,15 @@ actor SessionStore {
         } catch {
             throw .launchFailed(error.localizedDescription)
         }
-        let session = MCPSession(id: UUID().uuidString, child: child, profile: profile, heartbeatInterval: configuration.heartbeatInterval) { [weak self] id in
-            await self?.childExited(id)
-        }
+        let session = MCPSession(
+            id: UUID().uuidString,
+            child: child,
+            profile: profile,
+            heartbeatInterval: configuration.heartbeatInterval,
+            idleTimeout: configuration.idleTimeout,
+            onIdleExpiry: { [weak self] id in await self?.remove(id) },
+            onExit: { [weak self] id in await self?.childExited(id) }
+        )
         sessions[session.id] = session
         await session.start()
         log.info("session \(session.id, privacy: .public): started child \(child.pid)")
@@ -688,16 +747,6 @@ actor SessionStore {
     func shutdown() async {
         isStopping = true
         await closeAll()
-    }
-
-    /// Stops sessions that have no open stream and no activity for `idleTimeout`.
-    func closeIdle(idleTimeout: Duration) async {
-        let deadline = ContinuousClock.now - idleTimeout
-        for session in sessions.values {
-            if await !session.hasOpenStreams, await session.lastActivity < deadline {
-                await remove(session.id)?.close()
-            }
-        }
     }
 
     var count: Int { sessions.count }

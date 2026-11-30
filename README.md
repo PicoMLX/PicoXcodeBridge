@@ -39,6 +39,7 @@ How these values behave:
 - **The token stays the same across launches.** Pico saves it when the user connects. It changes only when the user chooses **Reset Token**, which also ends every session. On a 401, Pico should read the token again.
 - **The port stays the same where it can.** The bridge tries the port it used last, then 7428 to 7437, then any free port. A port taken by another app therefore doesn't break Pico's saved URL more often than it has to.
 - **`status` can be stale.** After a crash or a forced quit, `status` still says `running`. Pico should treat the status as a hint and try to connect.
+- **Xcode reachability** refreshes at bridge launch, when the bridge menu opens, when the Xcode app launches or quits, and when an Xcode session starts or a skills export completes. For headless Xcode, the published state reflects the most recent check.
 
 ## Additional server profiles
 
@@ -115,12 +116,12 @@ Only enabled profiles are published. The manifest contains no executable, argume
   - While no GET stream is open, these messages go on an open POST stream, which MCP allows.
   - If no stream is open at all, they wait (up to 256) for the next GET stream.
 - **`DELETE /mcp`.** Ends the session. The bridge closes the child's stdin, sends SIGTERM if the child is still running two seconds later, and uses SIGKILL after four seconds if it ignores termination.
-- **Heartbeats.** Every stream starts with an SSE comment, and every open stream gets another one every 15 s.
+- **Heartbeats.** Every stream starts with an SSE comment, and every open stream gets another one every 15 s. A session schedules these only while it has open streams.
   - The first comment makes the response headers go out at once.
   - The later ones keep a client's idle timer from firing while Xcode stays silent. For example, `XcodeOpenWorkspace` sent nothing for 64 s while it waited for the user's approval.
   - When a heartbeat can't be written, the bridge knows the client is gone.
 - **Limits.**
-  - A session with no open stream is stopped after 30 minutes without a request.
+  - A session with no open stream is stopped after 30 minutes without activity. Its idle deadline starts when the last stream closes and renews if the client or child sends a message.
   - At most 8 children run at once. Beyond that, a new session replaces the least recently used idle one; if every session is busy, the bridge answers 503.
   - JSON-RPC batches get 400.
   - A request body may be at most 32 MB.
