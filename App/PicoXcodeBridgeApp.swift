@@ -291,7 +291,9 @@ final class BridgeController {
         while !Task.isCancelled {
             let running = RunningXcode.all()
             let selected = await Task.detached { RunningXcode.selectedDeveloperDirectory() }.value
-            let redirect = RunningXcode.redirect(selected: selected, among: running)
+            // The same choice Xcode sessions make: their children inherit this environment.
+            let redirect = RunningXcode.redirect(environment: ProcessInfo.processInfo.environment,
+                                                 selected: selected, among: running)
             let state: Discovery.XcodeState
             if let redirect {
                 let mcpbridge = redirect.developerDirectory.appending(path: "usr/bin/mcpbridge")

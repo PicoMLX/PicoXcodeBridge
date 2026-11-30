@@ -250,10 +250,13 @@ public struct RunningXcode: Sendable, Equatable {
         return URL(filePath: path, directoryHint: .isDirectory)
     }
 
-    /// The copy to point the child at, or nil to leave the choice to `xcrun`. That's when the
-    /// selected Xcode runs, and when no copy runs, since headless Xcode can still serve the tools.
-    /// Of several other copies, the one launched last is most likely the one in use.
-    public static func redirect(selected: URL?, among running: [RunningXcode]) -> RunningXcode? {
+    /// The copy to point a child with this `environment` at, or nil to leave the choice to `xcrun`.
+    /// That's when the environment names an Xcode on purpose, for example while developing the
+    /// bridge; when the selected Xcode runs; and when no copy runs, since headless Xcode can still
+    /// serve the tools. Of several other copies, the one launched last is most likely the one in use.
+    public static func redirect(environment: [String: String], selected: URL?,
+                                among running: [RunningXcode]) -> RunningXcode? {
+        guard environment["DEVELOPER_DIR"] == nil, environment["MCP_XCODE_PID"] == nil else { return nil }
         func key(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
         if let selected, running.contains(where: { key($0.developerDirectory) == key(selected) }) { return nil }
         return running.max { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) }
@@ -263,9 +266,7 @@ public struct RunningXcode: Sendable, Equatable {
     /// bridge's), pointed at a running copy when `redirect` picks one.
     static func childEnvironment(_ environment: [String: String]?) -> [String: String]? {
         let base = environment ?? ProcessInfo.processInfo.environment
-        // An Xcode named on purpose, for example while developing the bridge, wins.
-        guard base["DEVELOPER_DIR"] == nil, base["MCP_XCODE_PID"] == nil,
-              let target = redirect(selected: selectedDeveloperDirectory(), among: all())
+        guard let target = redirect(environment: base, selected: selectedDeveloperDirectory(), among: all())
         else { return environment }
         log.info("the selected Xcode isn't running; using \(target.bundleURL.path, privacy: .public), pid \(target.pid)")
         return base.merging(target.environment) { _, new in new }

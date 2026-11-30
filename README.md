@@ -131,7 +131,7 @@ Only enabled profiles are published. The manifest contains no executable, argume
 
 - **The selected Xcode is running, or none is.** The bridge leaves the choice to `xcrun`. With no copy running, headless Xcode can still serve the tools.
 - **Only other copies are running**, for example Xcode-beta while Xcode.app is selected, or any Xcode while the Command Line Tools are selected. The bridge sets `DEVELOPER_DIR` to the running copy, so `xcrun` runs that copy's own `mcpbridge`, and `MCP_XCODE_PID` to its process. Of several copies, it takes the one launched last. The menu then shows, for example, "Xcode-beta: reachable (not the selected Xcode)".
-- **`DEVELOPER_DIR` or `MCP_XCODE_PID` is already set** in the bridge's environment. The bridge doesn't change either one.
+- **`DEVELOPER_DIR` or `MCP_XCODE_PID` is already set** in the bridge's environment. The bridge doesn't change either one, and the menu doesn't name another copy.
 
 `mcpbridge` serves one of two tool sets, depending on what it connects to:
 
