@@ -813,3 +813,55 @@ struct ProfileRoutingTests {
         }
     }
 }
+
+// MARK: - Which Xcode
+
+@Suite struct RunningXcodeTests {
+    private let release = RunningXcode(bundleURL: URL(filePath: "/Applications/Xcode.app"), pid: 10,
+                                       launchDate: Date(timeIntervalSince1970: 100))
+    private let beta = RunningXcode(bundleURL: URL(filePath: "/Applications/Xcode-beta.app"), pid: 20,
+                                    launchDate: Date(timeIntervalSince1970: 200))
+    private let selectedRelease = URL(filePath: "/Applications/Xcode.app/Contents/Developer/")
+
+    @Test func leavesTheChoiceToXcrunWhenTheSelectedXcodeRuns() {
+        #expect(RunningXcode.redirect(environment: [:], selected: selectedRelease, among: [release, beta]) == nil)
+        #expect(RunningXcode.redirect(environment: [:],
+                                      selected: URL(filePath: "/Applications/Xcode.app/Contents/Developer"),
+                                      among: [release]) == nil)
+    }
+
+    @Test func leavesTheChoiceToXcrunWhenNoXcodeRuns() {
+        // Headless Xcode may still serve the tools; xcrun decides.
+        #expect(RunningXcode.redirect(environment: [:], selected: selectedRelease, among: []) == nil)
+    }
+
+    @Test func pointsAtTheRunningCopyWhenTheSelectedOneIsNotRunning() throws {
+        let target = try #require(RunningXcode.redirect(environment: [:], selected: selectedRelease, among: [beta]))
+        #expect(target == beta)
+        #expect(target.name == "Xcode-beta")
+        #expect(target.environment == ["DEVELOPER_DIR": "/Applications/Xcode-beta.app/Contents/Developer",
+                                       "MCP_XCODE_PID": "20"])
+    }
+
+    @Test func pointsAwayFromCommandLineTools() {
+        let tools = URL(filePath: "/Library/Developer/CommandLineTools")
+        #expect(RunningXcode.redirect(environment: [:], selected: tools, among: [release]) == release)
+        #expect(RunningXcode.redirect(environment: [:], selected: nil, among: [release]) == release)
+    }
+
+    @Test func prefersTheCopyLaunchedLast() {
+        let other = RunningXcode(bundleURL: URL(filePath: "/Applications/Xcode-27.1.app"), pid: 30,
+                                 launchDate: Date(timeIntervalSince1970: 50))
+        #expect(RunningXcode.redirect(environment: [:], selected: selectedRelease, among: [other, beta]) == beta)
+    }
+
+    @Test func anXcodeNamedInTheEnvironmentWins() {
+        let developerDir = ["DEVELOPER_DIR": "/Applications/Xcode-custom.app/Contents/Developer"]
+        let pid = ["MCP_XCODE_PID": "12345"]
+        // The menu's monitor asks `redirect` too, so it names the copy sessions really reach.
+        #expect(RunningXcode.redirect(environment: developerDir, selected: selectedRelease, among: [beta]) == nil)
+        #expect(RunningXcode.redirect(environment: pid, selected: selectedRelease, among: [beta]) == nil)
+        #expect(RunningXcode.childEnvironment(developerDir) == developerDir)
+        #expect(RunningXcode.childEnvironment(pid) == pid)
+    }
+}
