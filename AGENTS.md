@@ -12,7 +12,7 @@ These are the conventions for this repository, for people and coding agents. `RE
 
 - **Concrete types.** Don't add a protocol for a single implementation, a dependency-injection layer, or an abstraction "for testing". Tests run the real types against `FakeMCPServer`.
 - **The fewest files.**
-  - The core is three files: `BridgeServer.swift`, `MCPSession.swift` and `Discovery.swift`.
+  - The core is `BridgeServer.swift`, `MCPSession.swift`, `Discovery.swift`, `BridgeProfiles.swift` and `XcodeSkills.swift`.
   - The app is one: `App/PicoXcodeBridgeApp.swift`, the only source file of the app target in `PicoXcodeBridge.xcodeproj`. Code that isn't menu-bar UI belongs in the package, where the tests reach it.
   - Add a file only when one holds unrelated things or grows hard to read, not for each type.
 - **Swift 6 language mode, with strict concurrency.**
@@ -24,6 +24,7 @@ These are the conventions for this repository, for people and coding agents. `RE
 ## Contracts
 
 - **The `xcodeBridge.*` keys and the app group `group.com.starlingprotocol.pico` are read by Pico.** Changing them breaks Pico. Change them only together with Pico, and update the table in `README.md`.
+- **So is the `XcodeSkills` folder in the app group's container.** Pico reads Xcode's exported skills from it and rereads them when its modification date changes, so an export must swap in a new folder, not write into the old one.
 - **Keep the bundle identifier `com.starlingprotocol.pico-xcode-bridge`.** Xcode records approvals by signing identifier and team, so changing it makes users approve the bridge again.
 - **Keep the security checks first and as strict.** Bind only to `127.0.0.1`. Refuse any `Origin`. Allow only `127.0.0.1:<port>` and `localhost:<port>` as `Host`. Require the bearer token on every request.
 

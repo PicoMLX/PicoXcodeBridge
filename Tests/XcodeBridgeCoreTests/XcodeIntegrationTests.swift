@@ -60,4 +60,16 @@ struct XcodeIntegrationTests {
             #expect(try await client.data(nil, method: "DELETE").0.statusCode == 200)
         }
     }
+
+    /// The real export, into a folder of its own. It needs a running Xcode, or launches one.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PICO_XCODE_BRIDGE_INTEGRATION"] == "1",
+                   "Set PICO_XCODE_BRIDGE_INTEGRATION=1 to run against xcrun mcpbridge"))
+    func exportsXcodesSkills() async throws {
+        let container = FileManager.default.temporaryDirectory.appending(path: "skills-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: container) }
+        let folder = XcodeSkills.folder(in: container)
+        let count = try await XcodeSkills.export(to: folder)
+        print("Xcode exported \(count) skills: \(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().joined(separator: ", "))")
+        #expect(count > 0)
+    }
 }

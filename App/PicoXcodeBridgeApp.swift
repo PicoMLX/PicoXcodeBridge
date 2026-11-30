@@ -59,6 +59,7 @@ struct BridgeMenu: View {
         Text(controller.clientDescription)
         Text(controller.listeningDescription)
         Text(controller.profilesDescription)
+        Text(controller.skillsDescription)
         Divider()
         Toggle("Open at Login", isOn: Binding(
             get: { controller.launchesAtLogin },
@@ -70,6 +71,8 @@ struct BridgeMenu: View {
         Button("Open Server Profiles…") { controller.openProfiles() }
         Button("Reload Server Profiles") { controller.reloadProfiles() }
             .disabled(controller.isReloading)
+        Button("Export Xcode Skills for Pico") { controller.exportSkills() }
+            .disabled(controller.isExportingSkills)
         Button("Reset Token") { controller.resetToken() }
         Button("Open Logs") { controller.openLogs() }
         if let message = controller.lastError {
@@ -96,6 +99,8 @@ final class BridgeController {
     private(set) var lastError: String?
     private(set) var loginItemStatus = SMAppService.mainApp.status
     private(set) var isReloading = false
+    private(set) var isExportingSkills = false
+    private(set) var xcodeSkillCount = 0
     private var profiles: [BridgeProfile] = []
     private var serverTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
@@ -111,6 +116,17 @@ final class BridgeController {
 
     var profilesDescription: String {
         profiles.isEmpty ? "Xcode profile enabled" : "Xcode and \(profiles.count) other server profiles enabled"
+    }
+
+    /// Where Pico reads Xcode's skills. A build without the app group entitlement has none of its own.
+    private var skillsFolder: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Discovery.appGroup)
+            .map(XcodeSkills.folder(in:))
+    }
+
+    var skillsDescription: String {
+        if isExportingSkills { return "Exporting Xcode skills…" }
+        return xcodeSkillCount == 0 ? "Xcode skills: not exported" : "Xcode skills: \(xcodeSkillCount) exported for Pico"
     }
 
     /// PICO_XCODE_BRIDGE_SUITE points a development build at other defaults than Pico's group.
@@ -151,6 +167,26 @@ final class BridgeController {
         startServer()
         Task { await monitorXcode() }
         addLoginItemOnFirstLaunch()
+        if let skillsFolder { xcodeSkillCount = XcodeSkills.count(in: skillsFolder) }
+    }
+
+    /// On request only: the export launches Xcode when no copy is running.
+    func exportSkills() {
+        guard !isExportingSkills else { return }
+        guard let skillsFolder else {
+            lastError = "Xcode skills: this build has no app group container."
+            return
+        }
+        isExportingSkills = true
+        Task {
+            do {
+                xcodeSkillCount = try await XcodeSkills.export(to: skillsFolder)
+                lastError = nil
+            } catch {
+                lastError = "Xcode skills: \(error.localizedDescription)"
+            }
+            isExportingSkills = false
+        }
     }
 
     private func startServer() {
