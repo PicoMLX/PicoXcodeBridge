@@ -26,9 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // SIGTERM (`killall`, launchd) would skip applicationWillTerminate and leave the
         // published status at "running"; quit through AppKit instead.
+        //
+        // Not by calling terminate(_:) here: it waits in a nested event loop for
+        // applicationShouldTerminate's reply, which comes from a MainActor task. Inside this
+        // main-queue callout the main queue can't run that task, so the app never quit. A
+        // run-loop perform calls terminate(_:) outside the callout, as the Quit item does.
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        source.setEventHandler {
+            RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        }
         source.resume()
         terminationSignal = source
         controller.start()
