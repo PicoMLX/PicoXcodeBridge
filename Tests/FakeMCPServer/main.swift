@@ -11,6 +11,10 @@
 // - crash: writes to stderr and exits with status 3.
 //
 // initialize reports the process id as serverInfo.version, so tests can check the process stops.
+//
+// Run as `export-skills <name>… [--fail] --output-dir <folder>`, it stands in for
+// `xcrun agent skills export` instead: it writes a skill folder for each name, then, with --fail,
+// fails the way the real one does when it can't reach Xcode.
 
 import Foundation
 
@@ -101,6 +105,30 @@ var waitingAsk: Any?
     default:
         write(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
     }
+}
+
+func exportSkills(_ arguments: [String]) -> Never {
+    guard let flag = arguments.firstIndex(of: "--output-dir"), flag + 1 < arguments.count else {
+        print("usage: export-skills <name>… [--fail] --output-dir <folder>")
+        exit(64)
+    }
+    let output = URL(filePath: arguments[flag + 1], directoryHint: .isDirectory)
+    let names = arguments[..<flag].filter { $0 != "--fail" }
+    for name in names {
+        let skill = output.appending(path: name, directoryHint: .isDirectory)
+        try! FileManager.default.createDirectory(at: skill.appending(path: "references"), withIntermediateDirectories: true)
+        try! Data("---\nname: \(name)\n---\n".utf8).write(to: skill.appending(path: "SKILL.md"))
+    }
+    if arguments.contains("--fail") {
+        print("error: No running Xcode found.")
+        exit(1)
+    }
+    print("Exported \(names.count) skills to \(output.path)")
+    exit(0)
+}
+
+if ProcessInfo.processInfo.arguments.dropFirst().first == "export-skills" {
+    exportSkills(Array(ProcessInfo.processInfo.arguments.dropFirst(2)))
 }
 
 let ignoresEOF = ProcessInfo.processInfo.arguments.contains("--ignore-eof")

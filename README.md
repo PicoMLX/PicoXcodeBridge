@@ -195,9 +195,9 @@ swift build
 swift test
 ```
 
-The unit tests launch `FakeMCPServer` (`Tests/FakeMCPServer`) in place of `xcrun mcpbridge`, so they don't need Xcode. They cover routing, the token, Host and Origin checks, SSE forwarding and progress ordering, the GET stream, cancellation, DELETE, the idle timeout, a crashing child, heartbeats, large messages, port fallback, profile routing and isolation, profile configuration validation, and versioned discovery.
+The unit tests launch `FakeMCPServer` (`Tests/FakeMCPServer`) in place of `xcrun mcpbridge` and `xcrun agent skills export`, so they don't need Xcode. They cover routing, the token, Host and Origin checks, SSE forwarding and progress ordering, the GET stream, cancellation, DELETE, the idle timeout, a crashing child, heartbeats, large messages, port fallback, profile routing and isolation, profile configuration validation, versioned discovery, and the skills export.
 
-One integration test runs against the real `xcrun mcpbridge`. It initializes and lists tools only. It doesn't open a project, so it never asks Xcode for approval.
+The integration tests run against the real `xcrun mcpbridge` and `xcrun agent skills export`. They initialize and list tools, and export the skills. None opens a project, so none asks Xcode for approval.
 
 ```bash
 PICO_XCODE_BRIDGE_INTEGRATION=1 swift test --filter XcodeIntegrationTests
@@ -275,7 +275,7 @@ Sources/XcodeBridgeCore/
   Discovery.swift      the legacy and versioned app-group contracts with Pico and the token
   BridgeProfiles.swift locally configured stdio servers, their environment and validation
   XcodeSkills.swift    exporting Xcode's skills to the folder Pico reads
-Tests/FakeMCPServer/main.swift   the stdio MCP server the tests launch
+Tests/FakeMCPServer/main.swift   the stdio MCP server and skills exporter the tests launch
 Tests/XcodeBridgeCoreTests/      Swift Testing tests
 PicoXcodeBridge.xcodeproj        the app target, which links XcodeBridgeCore
 App/
