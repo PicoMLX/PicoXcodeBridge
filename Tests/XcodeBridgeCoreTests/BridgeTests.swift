@@ -722,7 +722,7 @@ struct ProfileRoutingTests {
             for (path, expectedMarker, expectedPath) in [
                 ("/mcp", "isolated-xcode", ""),
                 ("/mcp/xcode", "isolated-xcode", ""),
-                ("/mcp/bear", "bear", ProcessInfo.processInfo.environment["PATH"] ?? ""),
+                ("/mcp/bear", "bear", BridgeProfile.loginShellPATH ?? ProcessInfo.processInfo.environment["PATH"] ?? ""),
             ] {
                 let (client, _) = try await initializedClient(bridge, path: path)
                 let (_, events) = try await client.stream(callBody(id: 2, tool: "identity"), path: path)
@@ -863,5 +863,57 @@ struct ProfileRoutingTests {
         #expect(RunningXcode.redirect(environment: pid, selected: selectedRelease, among: [beta]) == nil)
         #expect(RunningXcode.childEnvironment(developerDir) == developerDir)
         #expect(RunningXcode.childEnvironment(pid) == pid)
+    }
+}
+
+// MARK: - Login shell PATH
+
+@Suite(.timeLimit(.minutes(1)))
+struct LoginShellPATHTests {
+    /// A stand-in for the user's shell: it prints, as a profile might, sets PATH and runs the
+    /// command it was given with `-i -l -c`.
+    private func shell(_ body: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "fake-shell-\(UUID().uuidString)")
+        try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    @Test func readsThePATHTheLoginShellSets() throws {
+        let fake = try shell("""
+            echo "Last login: a profile that prints"
+            printf 'no newline at the end'
+            PATH=/opt/homebrew/bin:/usr/bin:/bin; export PATH
+            [ "$1" = "-i" ] && [ "$2" = "-l" ] && [ "$3" = "-c" ] && eval "$4"
+            """)
+        defer { try? FileManager.default.removeItem(at: fake) }
+        #expect(BridgeProfile.readLoginShellPATH(shell: fake) == "/opt/homebrew/bin:/usr/bin:/bin")
+    }
+
+    @Test func givesUpOnAShellThatFailsOrHangs() throws {
+        let failing = try shell("exit 3")
+        let hanging = try shell("sleep 30")
+        defer {
+            try? FileManager.default.removeItem(at: failing)
+            try? FileManager.default.removeItem(at: hanging)
+        }
+        #expect(BridgeProfile.readLoginShellPATH(shell: failing) == nil)
+        let start = ContinuousClock.now
+        #expect(BridgeProfile.readLoginShellPATH(shell: hanging, timeout: .milliseconds(300)) == nil)
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(BridgeProfile.readLoginShellPATH(shell: URL(filePath: "/nonexistent/shell")) == nil)
+    }
+
+    @Test func profileOverridesWinOverTheLoginShell() {
+        let plain = BridgeProfile(id: "plain", name: "Plain", executable: "/bin/echo")
+        #expect(plain.childEnvironment(loginShellPATH: "/opt/login/bin:/usr/bin")["PATH"] == "/opt/login/bin:/usr/bin")
+        #expect(plain.childEnvironment(loginShellPATH: nil)["PATH"] == ProcessInfo.processInfo.environment["PATH"])
+        #expect(plain.childEnvironment(loginShellPATH: "/x")["HOME"] == ProcessInfo.processInfo.environment["HOME"])
+
+        let pinned = BridgeProfile(id: "pinned", name: "Pinned", executable: "/bin/echo",
+                                   environment: ["PATH": "/custom/bin", "MARKER": "1"])
+        let environment = pinned.childEnvironment(loginShellPATH: "/opt/login/bin")
+        #expect(environment["PATH"] == "/custom/bin")
+        #expect(environment["MARKER"] == "1")
     }
 }
