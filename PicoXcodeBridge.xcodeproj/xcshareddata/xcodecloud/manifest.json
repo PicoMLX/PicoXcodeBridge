@@ -1,0 +1,9 @@
+{
+  "id" : "976e300c-aefb-44d0-9254-40b1a242c225",
+  "targets" : [
+    {
+      "id" : "c5931c73-9d9f-45d2-bc2f-16b6e9929f55",
+      "name" : "Pico Xcode Bridge"
+    }
+  ]
+}
