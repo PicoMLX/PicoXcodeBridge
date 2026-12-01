@@ -11,7 +11,8 @@ struct PicoXcodeBridgeApp: App {
         MenuBarExtra {
             BridgeMenu(controller: delegate.controller)
         } label: {
-            Image(systemName: delegate.controller.symbolName)
+            Image(nsImage: delegate.controller.menuBarImage)
+                .accessibilityLabel("Pico Xcode Bridge")
         }
         .menuBarExtraStyle(.menu)
     }
@@ -153,9 +154,31 @@ final class BridgeController {
     private let discovery = Discovery(suiteName: ProcessInfo.processInfo.environment["PICO_XCODE_BRIDGE_SUITE"] ?? Discovery.appGroup)
     private var server: BridgeServer?
 
-    var symbolName: String {
-        if serverFailed { return "exclamationmark.triangle" }
-        return xcode == .reachable ? "hammer.fill" : "hammer"
+    /// The Pico mark between code brackets, with an SF Symbols badge when the bridge can't
+    /// listen. Dimmed while Xcode isn't reachable, as the hammer used to be an outline.
+    var menuBarImage: NSImage {
+        if serverFailed { return Self.menuBarImage(.picoXcodebridgeTrianglebadgeExclamationmark) }
+        return Self.menuBarImage(.picoXcodebridge, dimmed: xcode != .reachable)
+    }
+
+    /// A symbol as the menu bar shows it, the brackets and badge a lighter tone than the bars.
+    /// MenuBarExtra drops a symbol's hierarchical tones, so the symbol is drawn into a template
+    /// image, where its transparency carries them and the menu bar still tints it. Dimmed, all
+    /// of it takes the brackets' tone: one tone at half opacity, as the hierarchical secondary
+    /// is. Every state gets the badged symbol's size, with the brackets top left, so the item
+    /// keeps its width.
+    private static func menuBarImage(_ resource: ImageResource, dimmed: Bool = false) -> NSImage {
+        let symbol = NSImage(resource: resource)
+        let toned = dimmed ? symbol
+            : symbol.withSymbolConfiguration(NSImage.SymbolConfiguration(hierarchicalColor: .black)) ?? symbol
+        let size = NSImage(resource: .picoXcodebridgeTrianglebadgeExclamationmark).size
+        let image = NSImage(size: size, flipped: false) { _ in
+            toned.draw(in: NSRect(origin: NSPoint(x: 0, y: size.height - toned.size.height), size: toned.size),
+                       from: .zero, operation: .sourceOver, fraction: dimmed ? 0.5 : 1)
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     var xcodeDescription: String {
