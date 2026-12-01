@@ -115,15 +115,18 @@ public final class BridgeServer: Sendable {
     public let configuration: BridgeConfiguration
     private let token: Mutex<String>
     private let boundPort = Mutex<Int?>(nil)
+    private let onXcodeSessionInitialized: @Sendable () -> Void
     let sessions: SessionStore
 
     public init(
         configuration: BridgeConfiguration,
         token: String,
+        onXcodeSessionInitialized: @escaping @Sendable () -> Void = {},
         onSessionCountChange: @escaping @Sendable (Int) -> Void = { _ in }
     ) {
         self.configuration = configuration
         self.token = Mutex(token)
+        self.onXcodeSessionInitialized = onXcodeSessionInitialized
         self.sessions = SessionStore(configuration: configuration, onCountChange: onSessionCountChange)
     }
 
@@ -142,15 +145,6 @@ public final class BridgeServer: Sendable {
 
     /// Listens until the task is cancelled. Calls `onListening` with the port it got.
     public func run(onListening: @escaping @Sendable (Int) async -> Void = { _ in }) async throws {
-        let reaper = Task { [sessions, configuration] in
-            let interval = min(configuration.idleTimeout / 4, .seconds(30))
-            while !Task.isCancelled {
-                try? await Task.sleep(for: interval)
-                await sessions.closeIdle(idleTimeout: configuration.idleTimeout)
-            }
-        }
-        defer { reaper.cancel() }
-
         var lastError: (any Error)?
         for candidate in configuration.ports {
             let app = Application(
@@ -270,6 +264,10 @@ public final class BridgeServer: Sendable {
             return await stream(for: line, id: id, progressToken: message.progressToken, in: session)
         case .notification, .response:
             guard await session.forward(line, cancelling: message.cancelledRequest) else { return Self.sessionNotFound }
+            // The client sends this after the handshake, when a cold headless service can be queried.
+            if profile.id == BridgeProfile.xcode.id, message.method == "notifications/initialized" {
+                onXcodeSessionInitialized()
+            }
             return Response(status: .accepted)
         }
     }
