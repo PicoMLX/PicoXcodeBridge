@@ -1,5 +1,7 @@
 import AppKit
+import Combine
 import ServiceManagement
+import Sparkle
 import SwiftUI
 import XcodeBridgeCore
 
@@ -9,10 +11,13 @@ struct PicoXcodeBridgeApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            BridgeMenu(controller: delegate.controller)
+            BridgeMenu(controller: delegate.controller, updates: delegate.updates)
         } label: {
             Image(nsImage: delegate.controller.menuBarImage)
                 .accessibilityLabel("Pico Xcode Bridge")
+            if delegate.updates?.availableVersion != nil {
+                Text("↑").accessibilityLabel("Update available")
+            }
         }
         .menuBarExtraStyle(.menu)
     }
@@ -21,6 +26,11 @@ struct PicoXcodeBridgeApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = BridgeController()
+    #if DEBUG
+    let updates: BridgeUpdates? = nil
+    #else
+    private(set) lazy var updates: BridgeUpdates? = BridgeUpdates(bridge: controller)
+    #endif
     private var terminationSignal: (any DispatchSourceSignal)?
     private var isTerminating = false
 
@@ -42,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(menuBeganTracking(_:)),
                                                name: NSMenu.didBeginTrackingNotification, object: nil)
         controller.start()
+        updates?.start()
     }
 
     @objc private func menuBeganTracking(_ notification: Notification) {
@@ -71,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct BridgeMenu: View {
     let controller: BridgeController
+    let updates: BridgeUpdates?
 
     var body: some View {
         Text(controller.xcodeDescription)
@@ -86,6 +98,12 @@ struct BridgeMenu: View {
         if controller.loginItemNeedsApproval {
             Button("Allow in Login Items Settings…") { SMAppService.openSystemSettingsLoginItems() }
         }
+        if let updates {
+            Toggle("Check for Updates Automatically", isOn: Binding(
+                get: { updates.automaticallyChecksForUpdates },
+                set: { updates.setAutomaticChecks($0) }
+            ))
+        }
         Button("Open Server Profiles…") { controller.openProfiles() }
         Button("Reload Server Profiles") { controller.reloadProfiles() }
             .disabled(controller.isReloading)
@@ -98,8 +116,95 @@ struct BridgeMenu: View {
             Text(message)
         }
         Divider()
+        if let updates {
+            if let version = updates.availableVersion {
+                Text("Version \(version) is available")
+            }
+            Button("Check for Updates…") { updates.checkForUpdates() }
+                .disabled(!updates.canCheckForUpdates)
+        }
         Button("Quit Pico Xcode Bridge") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+}
+
+// MARK: - Software updates
+
+@MainActor
+@Observable
+final class BridgeUpdates: NSObject, SPUUpdaterDelegate, @MainActor SPUStandardUserDriverDelegate {
+    private let bridge: BridgeController
+    @ObservationIgnored private lazy var driver = SPUStandardUpdaterController(
+        startingUpdater: false, updaterDelegate: self, userDriverDelegate: self
+    )
+    @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
+    private(set) var canCheckForUpdates = false
+    private(set) var automaticallyChecksForUpdates = false
+    private(set) var availableVersion: String?
+
+    init(bridge: BridgeController) {
+        self.bridge = bridge
+    }
+
+    func start() {
+        let updater = driver.updater
+        updater.publisher(for: \.canCheckForUpdates)
+            .sink { [weak self] in self?.canCheckForUpdates = $0 }
+            .store(in: &subscriptions)
+        updater.publisher(for: \.automaticallyChecksForUpdates)
+            .sink { [weak self] in self?.automaticallyChecksForUpdates = $0 }
+            .store(in: &subscriptions)
+        driver.startUpdater()
+    }
+
+    func setAutomaticChecks(_ enabled: Bool) {
+        driver.updater.automaticallyChecksForUpdates = enabled
+    }
+
+    func checkForUpdates() {
+        NSApp.activate()
+        driver.checkForUpdates(nil)
+    }
+
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+        // This app lives in the menu bar. Leave scheduled reminders there until the user opens them.
+        false
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+    ) {
+        if !handleShowingUpdate { availableVersion = update.displayVersionString }
+    }
+
+    func standardUserDriverWillFinishUpdateSession() {
+        availableVersion = nil
+    }
+
+    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        availableVersion = nil
+    }
+
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void) -> Bool {
+        availableVersion = item.displayVersionString
+        return false // Keep Sparkle's standard installation on quit.
+    }
+
+    func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        guard bridge.clientCount > 0 || bridge.isExportingSkills || bridge.isReloading else {
+            return true
+        }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Restart Pico Xcode Bridge now?")
+        alert.informativeText = String(localized: "The bridge is in use. Restarting disconnects clients and interrupts any work in progress.")
+        alert.addButton(withTitle: String(localized: "Install Later"))
+        alert.addButton(withTitle: String(localized: "Restart Now"))
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }
 

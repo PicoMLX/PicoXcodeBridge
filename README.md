@@ -2,6 +2,12 @@
 
 A small menu-bar companion that lets sandboxed Pico use local stdio MCP servers. Xcode remains built in; other servers are opt-in profiles configured locally. It serves each server over authenticated MCP Streamable HTTP on `127.0.0.1`. The app keeps its existing name and bundle identifier so Xcode approvals survive the update.
 
+## Install
+
+Download the app ZIP attached to the latest stable release when available. Quit any running copy of Pico Xcode Bridge, unzip the download, move **Pico Xcode Bridge.app** into **Applications**, and open it. [GitHub releases](https://github.com/PicoMLX/PicoXcodeBridge/releases)
+
+If your current version has no **Check for Updates…** command, install the first updater-enabled version this way once. With automatic updates enabled, the app downloads new versions in the background and installs a prepared update when you next quit. Choose **Check for Updates…** in its menu-bar menu to check immediately.
+
 ## Why it exists
 
 - **Xcode's MCP server is stdio only.** A client has to launch `xcrun mcpbridge`, which talks to Xcode over XPC. Xcode offers no URL, unlike Keynote, Pages and Numbers.
@@ -22,6 +28,8 @@ Pico (sandboxed) --HTTP 127.0.0.1:<port>/mcp + bearer token--> Pico Xcode Bridge
 - Xcode 26.3 or later, selected with `xcode-select`. The bridge was tested with Xcode 27.2, which lists 54 tools.
 
 ## How Pico finds it
+
+Open Pico Xcode Bridge and Xcode on the same Mac as Pico. In Pico, choose **Add Connector**, select **Xcode**, and save the connection. Pico reads the local address and access token automatically. Check the bridge’s menu-bar status if Pico cannot connect.
 
 At first launch the bridge creates a random token: 32 bytes, base64url, 43 characters. It writes the token, its port and its status to the shared defaults of Pico's app group, `UserDefaults(suiteName: "group.com.starlingprotocol.pico")`.
 
@@ -227,15 +235,24 @@ The target signs automatically with team TPKP4XK352 and the hardened runtime. It
 3. Choose the **Pico Xcode Bridge** scheme and **My Mac** as the destination, then **Product › Archive**.
 4. In the Organizer, select the archive and click **Distribute App**. Choose **Direct Distribution**, then **Distribute**. Xcode signs the app with Developer ID, uploads it to Apple's notary service, and staples the ticket once Apple accepts it.
 5. When notarization is done, select the archive and click **Export Notarized App**.
-6. To attach the app to a GitHub release, zip it first:
-
-```bash
-ditto -c -k --keepParent "Pico Xcode Bridge.app" PicoXcodeBridge.zip
-```
 
 **Xcode sets up the signing assets.** The first time Xcode signs the app for the team, on the first Run or the first archive, it registers the App ID `com.starlingprotocol.pico-xcode-bridge` with the app group and creates the provisioning profiles that list the group. Distribute App signs with a cloud-managed Developer ID certificate, so there's no certificate to install. If Xcode says the account can't use one, sign in as the team's Account Holder, or ask the Account Holder for access to cloud-managed Developer ID certificates.
 
 **Builds without the team's profile can't share the app group.** A build signed ad hoc or not at all, such as the `CODE_SIGNING_ALLOWED=NO` build above, has no app-group entitlement. Its defaults go to `~/Library/Preferences` instead of the group container. The bridge works over HTTP, but Pico can't discover it.
+
+### Publish a stable update
+
+1. In the archive steps above, use a numeric marketing version and increment the integer build number, including when rebuilding a release.
+2. On the release Mac, locate the `bin` directory in the project's resolved Sparkle artifact (`SourcePackages/artifacts/sparkle/Sparkle/bin`), or use the tools from the matching Sparkle release. The signing account in the login Keychain is `com.starlingprotocol.pico-xcode-bridge`. Keep its backup in the team's private credential store. For a replacement release machine, restore the existing key with Sparkle's `generate_keys --account com.starlingprotocol.pico-xcode-bridge -f <backup-file>`.
+3. In an up-to-date worktree, prepare the update in a new directory. The script checks the stapled ticket, Developer ID signature, embedded update key and build number. It signs and verifies the final ZIP and prepares the feed against the existing release history.
+
+   ```sh
+   bash scripts/prepare-release.sh "/path/to/export/Pico Xcode Bridge.app" "/path/to/Sparkle/bin" "/tmp/PicoXcodeBridge-release"
+   ```
+
+4. In this repository's GitHub Releases, create a draft for the exact tag printed by the script, targeting the archived commit. Attach the generated ZIP under its original name, add release notes and publish it as a stable release. Keep each published archive immutable. Before promoting its feed, download the asset anonymously from the generated enclosure URL and compare its SHA-256 with the staged ZIP.
+5. Copy the staged `appcast.xml` to `updates/appcast.xml`, review the diff, and merge it into `main`. Configure **Settings › Pages › Source › GitHub Actions** once. The **Publish update feed** workflow serves the file at [the stable update URL](https://picomlx.github.io/PicoXcodeBridge/appcast.xml). Its manual dispatch on `main` can publish the initial empty feed or retry a deployment.
+6. From a prior updater-enabled build installed in Applications, run **Check for Updates…**, complete the update, and confirm Pico reconnects. Test automatic download separately with an older build and automatic updates enabled. To withdraw an update, revert the feed entry. To repair users who already installed it, publish a higher build number.
 
 ### Keep the bundle identifier
 
