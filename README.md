@@ -29,6 +29,8 @@ Pico (sandboxed) --HTTP 127.0.0.1:<port>/mcp + bearer token--> Pico Xcode Bridge
 
 ## How Pico finds it
 
+Open Pico Xcode Bridge and Xcode on the same Mac as Pico. In Pico, choose **Add Connector**, select **Xcode**, and save the connection. Pico reads the local address and access token automatically. Check the bridge’s menu-bar status if Pico cannot connect.
+
 At first launch the bridge creates a random token: 32 bytes, base64url, 43 characters. It writes the token, its port and its status to the shared defaults of Pico's app group, `UserDefaults(suiteName: "group.com.starlingprotocol.pico")`.
 
 | Key | Type | Value |
