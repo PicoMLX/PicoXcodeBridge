@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
     <channel>
-        <title>Pico Xcode Bridge Updates</title>
+        <title>Pico MCP Bridge Updates</title>
         <link>https://github.com/PicoMLX/PicoXcodeBridge/releases</link>
-        <description>Stable releases of Pico Xcode Bridge.</description>
+        <description>Stable releases of Pico MCP Bridge.</description>
     </channel>
 </rss>

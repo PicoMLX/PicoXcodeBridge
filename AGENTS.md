@@ -1,4 +1,4 @@
-# Working on Pico Xcode Bridge
+# Working on Pico MCP Bridge
 
 These are the conventions for this repository, for people and coding agents. `README.md` explains what the bridge does and why.
 
@@ -13,7 +13,7 @@ These are the conventions for this repository, for people and coding agents. `RE
 - **Concrete types.** Don't add a protocol for a single implementation, a dependency-injection layer, or an abstraction "for testing". Tests run the real types against `FakeMCPServer`.
 - **The fewest files.**
   - The core is `BridgeServer.swift`, `MCPSession.swift`, `Discovery.swift`, `BridgeProfiles.swift` and `XcodeSkills.swift`.
-  - The app is one: `App/PicoXcodeBridgeApp.swift`, the only source file of the app target in `PicoXcodeBridge.xcodeproj`. Code that isn't menu-bar UI belongs in the package, where the tests reach it.
+  - The app is one: `App/PicoMCPBridgeApp.swift`, the only source file of the app target in `PicoXcodeBridge.xcodeproj`. Code that isn't menu-bar UI belongs in the package, where the tests reach it.
   - Add a file only when one holds unrelated things or grows hard to read, not for each type.
 - **Swift 6 language mode, with strict concurrency.**
   - Prefer actors and `Mutex` over locks.
@@ -44,7 +44,7 @@ PICO_XCODE_BRIDGE_INTEGRATION=1 swift test --filter XcodeIntegrationTests
 ```
 
 ```bash
-xcodebuild -project PicoXcodeBridge.xcodeproj -scheme "Pico Xcode Bridge" -configuration Release build CODE_SIGNING_ALLOWED=NO
+xcodebuild -project PicoXcodeBridge.xcodeproj -scheme "Pico MCP Bridge" -configuration Release build CODE_SIGNING_ALLOWED=NO
 ```
 
 - **The Xcode project is the one way to build the app.** Its target holds the `Info.plist`, the entitlements, the version and the signing settings. Don't add a second one, such as a script that assembles the `.app`.

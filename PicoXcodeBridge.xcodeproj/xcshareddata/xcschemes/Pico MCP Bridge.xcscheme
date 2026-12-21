@@ -16,8 +16,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5B0C1D2E0000000000000050"
-               BuildableName = "Pico Xcode Bridge.app"
-               BlueprintName = "Pico Xcode Bridge"
+               BuildableName = "Pico MCP Bridge.app"
+               BlueprintName = "Pico MCP Bridge"
                ReferencedContainer = "container:PicoXcodeBridge.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -45,8 +45,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5B0C1D2E0000000000000050"
-            BuildableName = "Pico Xcode Bridge.app"
-            BlueprintName = "Pico Xcode Bridge"
+            BuildableName = "Pico MCP Bridge.app"
+            BlueprintName = "Pico MCP Bridge"
             ReferencedContainer = "container:PicoXcodeBridge.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -69,8 +69,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5B0C1D2E0000000000000050"
-            BuildableName = "Pico Xcode Bridge.app"
-            BlueprintName = "Pico Xcode Bridge"
+            BuildableName = "Pico MCP Bridge.app"
+            BlueprintName = "Pico MCP Bridge"
             ReferencedContainer = "container:PicoXcodeBridge.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
