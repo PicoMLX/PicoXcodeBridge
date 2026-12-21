@@ -129,6 +129,7 @@ Only enabled profiles are published. The manifest contains no executable, argume
   - The later ones keep a client's idle timer from firing while Xcode stays silent. For example, `XcodeOpenWorkspace` sent nothing for 64 s while it waited for the user's approval.
   - When a heartbeat can't be written, the bridge knows the client is gone.
 - **Limits.**
+  - Pico opts into a lease for `/mcp/vmpal` with `Pico-Session-Lease: 1` on initialize. It renews every three seconds with an authenticated `HEAD` on the same route, including that header and the original session ID. After 12 seconds without renewal the bridge ends that session and stops its helper, freeing guest input even if a stream is still open. Other clients and profiles retain the usual idle timeout.
   - A session with no open stream is stopped after 30 minutes without activity. Its idle deadline starts when the last stream closes and renews if the client or child sends a message.
   - At most 8 children run at once. Beyond that, a new session replaces the least recently used idle one; if every session is busy, the bridge answers 503.
   - JSON-RPC batches get 400.

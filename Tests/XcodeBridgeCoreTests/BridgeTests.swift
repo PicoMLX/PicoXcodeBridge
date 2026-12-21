@@ -473,6 +473,7 @@ struct Client {
     let port: Int
     var token: String?
     var sessionID: String?
+    var leasesSession = false
 
     init(_ bridge: TestBridge) {
         port = bridge.port
@@ -495,6 +496,7 @@ struct Client {
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
+        if leasesSession { request.setValue("1", forHTTPHeaderField: "Pico-Session-Lease") }
         return request
     }
 
@@ -566,8 +568,9 @@ func callBody(id: Int, tool: String, arguments: String = "{}", progressToken: St
 }
 
 /// Initializes a session and returns a client for it, with the child's process id.
-func initializedClient(_ bridge: TestBridge, path: String = "/mcp") async throws -> (Client, Int32) {
+func initializedClient(_ bridge: TestBridge, path: String = "/mcp", leased: Bool = false) async throws -> (Client, Int32) {
     var client = Client(bridge)
+    client.leasesSession = leased
     let (response, events) = try await client.stream(initializeBody, path: path)
     client.sessionID = response.value(forHTTPHeaderField: "Mcp-Session-Id")
     #expect(client.sessionID?.isEmpty == false)
@@ -711,6 +714,45 @@ struct ProfileRoutingTests {
                           arguments: ["proxyman-argument"], environment: ["PROFILE_MARKER": "proxyman"]),
             BridgeProfile(id: "disabled", name: "Disabled", executable: Fixtures.fakeServer.path, isEnabled: false),
         ]
+    }
+
+    @Test func lostVMPalLeaseEndsOnlyItsHelperEvenWithAnOpenStream() async throws {
+        let path = "/mcp/vmpal"
+        try await withBridge(configure: {
+            $0.profiles = [BridgeProfile(id: "vmpal", name: "VM", executable: Fixtures.fakeServer.path)]
+            $0.vmpalLeaseTimeout = .milliseconds(600)
+            $0.heartbeatInterval = .milliseconds(50)
+        }) { bridge in
+            let (legacy, legacyPID) = try await initializedClient(bridge, path: path)
+            let (xcode, xcodePID) = try await initializedClient(bridge, leased: true)
+            let (lost, lostPID) = try await initializedClient(bridge, path: path, leased: true)
+            let (_, stream) = try await lost.stream(nil, method: "GET", path: path)
+            defer { stream.cancel() }
+            let (live, livePID) = try await initializedClient(bridge, path: path, leased: true)
+            try #require([legacyPID, xcodePID, lostPID, livePID].allSatisfy { $0 > 0 })
+
+            var wrongToken = lost
+            wrongToken.token = "wrong"
+            var lateOptIn = legacy
+            lateOptIn.leasesSession = true
+            #expect(try await lateOptIn.data(nil, method: "HEAD", path: path).0.statusCode == 404)
+            #expect(try await xcode.data(nil, method: "HEAD", path: path).0.statusCode == 404)
+            #expect(try await lost.data(nil, method: "HEAD").0.statusCode == 405)
+            // Keep a peer alive beyond the first deadline. Unauthorized renewals
+            // and successful SSE writes must not prolong the lost connection.
+            for _ in 0..<5 {
+                try await Task.sleep(for: .milliseconds(160))
+                #expect(try await wrongToken.data(nil, method: "HEAD", path: path).0.statusCode == 401)
+                #expect(try await live.data(nil, method: "HEAD", path: path).0.statusCode == 204)
+            }
+            #expect(try await lost.data(nil, method: "HEAD", path: path).0.statusCode == 404)
+            #expect(await eventually { kill(lostPID, 0) != 0 })
+            #expect(kill(livePID, 0) == 0)
+            #expect(await eventually { kill(livePID, 0) != 0 })
+            #expect(kill(legacyPID, 0) == 0)
+            #expect(kill(xcodePID, 0) == 0)
+            #expect(await bridge.server.sessionCount == 2)
+        }
     }
 
     @Test func routesEachProfileAndKeepsLegacyXcodeEndpoint() async throws {
