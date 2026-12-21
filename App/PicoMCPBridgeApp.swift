@@ -6,7 +6,7 @@ import SwiftUI
 import XcodeBridgeCore
 
 @main
-struct PicoXcodeBridgeApp: App {
+struct PicoMCPBridgeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
@@ -14,7 +14,7 @@ struct PicoXcodeBridgeApp: App {
             BridgeMenu(controller: delegate.controller, updates: delegate.updates)
         } label: {
             Image(nsImage: delegate.controller.menuBarImage)
-                .accessibilityLabel("Pico Xcode Bridge")
+                .accessibilityLabel("Pico MCP Bridge")
             if delegate.updates?.availableVersion != nil {
                 Text("↑").accessibilityLabel("Update available")
             }
@@ -123,7 +123,7 @@ struct BridgeMenu: View {
             Button("Check for Updates…") { updates.checkForUpdates() }
                 .disabled(!updates.canCheckForUpdates)
         }
-        Button("Quit Pico Xcode Bridge") { NSApp.terminate(nil) }
+        Button("Quit Pico MCP Bridge") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }
@@ -199,7 +199,7 @@ final class BridgeUpdates: NSObject, SPUUpdaterDelegate, @MainActor SPUStandardU
             return true
         }
         let alert = NSAlert()
-        alert.messageText = String(localized: "Restart Pico Xcode Bridge now?")
+        alert.messageText = String(localized: "Restart Pico MCP Bridge now?")
         alert.informativeText = String(localized: "The bridge is in use. Restarting disconnects clients and interrupts any work in progress.")
         alert.addButton(withTitle: String(localized: "Install Later"))
         alert.addButton(withTitle: String(localized: "Restart Now"))

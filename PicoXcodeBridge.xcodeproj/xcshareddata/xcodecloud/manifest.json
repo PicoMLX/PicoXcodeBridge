@@ -3,7 +3,7 @@
   "targets" : [
     {
       "id" : "c5931c73-9d9f-45d2-bc2f-16b6e9929f55",
-      "name" : "Pico Xcode Bridge"
+      "name" : "Pico MCP Bridge"
     }
   ]
 }

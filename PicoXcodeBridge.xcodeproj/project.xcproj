@@ -27,25 +27,25 @@
       "kind": "group",
       "path": "App",
       "children": [
-        { "path": "PicoXcodeBridgeApp.swift", "target-membership": [ "Pico Xcode Bridge/compile-sources" ] },
+        { "path": "PicoMCPBridgeApp.swift", "target-membership": [ "Pico MCP Bridge/compile-sources" ] },
         { "path": "Info.plist" },
         { "path": "PicoXcodeBridge.entitlements" },
-        { "path": "AppIcon.icon", "target-membership": [ "Pico Xcode Bridge/resources" ] },
-        { "path": "Assets.xcassets", "target-membership": [ "Pico Xcode Bridge/resources" ] },
+        { "path": "AppIcon.icon", "target-membership": [ "Pico MCP Bridge/resources" ] },
+        { "path": "Assets.xcassets", "target-membership": [ "Pico MCP Bridge/resources" ] },
       ],
     }, {
       "kind": "group",
       "name": "Products",
       "children": [
-        { "path": "<PRODUCTS>/Pico Xcode Bridge.app", "id": "5B0C1D2E0000000000000023", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/Pico MCP Bridge.app", "id": "5B0C1D2E0000000000000023", "type": "wrapper.application", "index": false },
       ],
     },
   ],
   "targets": [
     {
-      "name": "Pico Xcode Bridge",
+      "name": "Pico MCP Bridge",
       "id": "5B0C1D2E0000000000000050",
-      "product": "Products/Pico Xcode Bridge.app",
+      "product": "Products/Pico MCP Bridge.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",
@@ -79,7 +79,7 @@
         ],
         "MARKETING_VERSION": "0.1.1",
         "PRODUCT_BUNDLE_IDENTIFIER": "com.starlingprotocol.pico-xcode-bridge",
-        "PRODUCT_NAME": "Pico Xcode Bridge",
+        "PRODUCT_NAME": "Pico MCP Bridge",
         "REGISTER_APP_GROUPS": "YES",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_VERSION": "6.0",

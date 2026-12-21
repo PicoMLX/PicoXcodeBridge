@@ -1,10 +1,14 @@
-# Pico Xcode Bridge
+# Pico MCP Bridge
 
-A small menu-bar companion that lets sandboxed Pico use local stdio MCP servers. Xcode remains built in; other servers are opt-in profiles configured locally. It serves each server over authenticated MCP Streamable HTTP on `127.0.0.1`. The app keeps its existing name and bundle identifier so Xcode approvals survive the update.
+Pico MCP Bridge is a macOS menu-bar companion for Pico. It launches local stdio MCP servers and makes them available to Pico over authenticated HTTP on `127.0.0.1`. Xcode is built in. You can enable other servers, including VMPal, Bear and Proxyman, in [server profiles](#additional-server-profiles).
 
 ## Install
 
-Download the app ZIP attached to the latest stable release when available. Quit any running copy of Pico Xcode Bridge, unzip the download, move **Pico Xcode Bridge.app** into **Applications**, and open it. [GitHub releases](https://github.com/PicoMLX/PicoXcodeBridge/releases)
+Download the ZIP from [GitHub releases](https://github.com/PicoMLX/PicoXcodeBridge/releases), unzip it, move **Pico MCP Bridge.app** into **Applications**, and open it.
+
+**Upgrading from Pico Xcode Bridge**
+
+The new name keeps the same signing identity, server profiles and connection settings. Automatic updates may leave the original filename in Applications. For a manual upgrade, quit the old app and replace it with the new one. Keep only one copy running.
 
 If your current version has no **Check for Updates…** command, install the first updater-enabled version this way once. With automatic updates enabled, the app downloads new versions in the background and installs a prepared update when you next quit. Choose **Check for Updates…** in its menu-bar menu to check immediately.
 
@@ -16,7 +20,7 @@ If your current version has no **Check for Updates…** command, install the fir
 - **Xcode sees a signed agent.** The bridge is the process that launches `mcpbridge`, so Xcode records it by its signing identifier and team instead of a file hash. The user approves it once, and the approval survives updates.
 
 ```
-Pico (sandboxed) --HTTP 127.0.0.1:<port>/mcp + bearer token--> Pico Xcode Bridge (Developer ID)
+Pico (sandboxed) --HTTP 127.0.0.1:<port>/mcp + bearer token--> Pico MCP Bridge (Developer ID)
                                                                   | one `xcrun mcpbridge` per MCP session
                                                                   v
                                                                Xcode (XPC)
@@ -25,11 +29,11 @@ Pico (sandboxed) --HTTP 127.0.0.1:<port>/mcp + bearer token--> Pico Xcode Bridge
 ## Requirements
 
 - macOS 26 or later. Xcode's `mcpbridge` is built for macOS 26.0.
-- Xcode 26.3 or later, selected with `xcode-select`. The bridge was tested with Xcode 27.2, which lists 54 tools.
+- For the Xcode connector, use Xcode 26.3 or later, selected with `xcode-select`. The bridge was tested with Xcode 27.2, which lists 54 tools.
 
 ## How Pico finds it
 
-Open Pico Xcode Bridge and Xcode on the same Mac as Pico. In Pico, choose **Add Connector**, select **Xcode**, and save the connection. Pico reads the local address and access token automatically. Check the bridge’s menu-bar status if Pico cannot connect.
+Open Pico MCP Bridge on the same Mac as Pico. To connect Xcode, open Xcode as well. In Pico, choose **Add Connector**, select **Xcode**, and save the connection. Pico reads the local address and access token automatically. Check the bridge’s menu-bar status if Pico cannot connect.
 
 At first launch the bridge creates a random token: 32 bytes, base64url, 43 characters. It writes the token, its port and its status to the shared defaults of Pico's app group, `UserDefaults(suiteName: "group.com.starlingprotocol.pico")`.
 
@@ -129,6 +133,7 @@ Only enabled profiles are published. The manifest contains no executable, argume
   - The later ones keep a client's idle timer from firing while Xcode stays silent. For example, `XcodeOpenWorkspace` sent nothing for 64 s while it waited for the user's approval.
   - When a heartbeat can't be written, the bridge knows the client is gone.
 - **Limits.**
+  - Pico opts into a lease for `/mcp/vmpal` with `Pico-Session-Lease: 1` on initialize. It renews every three seconds with an authenticated `HEAD` on the same route, including that header and the original session ID. After 12 seconds without renewal the bridge ends that session and stops its helper, freeing guest input even if a stream is still open. Other clients and profiles retain the usual idle timeout.
   - A session with no open stream is stopped after 30 minutes without activity. Its idle deadline starts when the last stream closes and renews if the client or child sends a message.
   - At most 8 children run at once. Beyond that, a new session replaces the least recently used idle one; if every session is busy, the bridge answers 503.
   - JSON-RPC batches get 400.
@@ -214,12 +219,12 @@ PICO_XCODE_BRIDGE_INTEGRATION=1 swift test --filter XcodeIntegrationTests
 
 ## The Xcode project
 
-The menu-bar app is the **Pico Xcode Bridge** target in `PicoXcodeBridge.xcodeproj`. Its source, `Info.plist` and entitlements are in `App/`. It links the package's `XcodeBridgeCore` library through a local package reference, so all the bridge code and its tests stay in the package.
+The menu-bar app is the **Pico MCP Bridge** target in `PicoXcodeBridge.xcodeproj`. Its source, `Info.plist` and entitlements are in `App/`. It links the package's `XcodeBridgeCore` library through a local package reference, so all the bridge code and its tests stay in the package.
 
 To run the app, open `PicoXcodeBridge.xcodeproj` and choose **Product › Run**. To build it from Terminal without signing:
 
 ```bash
-xcodebuild -project PicoXcodeBridge.xcodeproj -scheme "Pico Xcode Bridge" -configuration Release build CODE_SIGNING_ALLOWED=NO
+xcodebuild -project PicoXcodeBridge.xcodeproj -scheme "Pico MCP Bridge" -configuration Release build CODE_SIGNING_ALLOWED=NO
 ```
 
 For development, `PICO_XCODE_BRIDGE_SUITE=<name>` makes the app write to another defaults suite instead of Pico's group, for example to run a second copy without touching Pico's settings. The scheme defines it, turned off; turn it on under **Product › Scheme › Edit Scheme › Run › Arguments**.
@@ -232,7 +237,7 @@ The target signs automatically with team TPKP4XK352 and the hardened runtime. It
 
 1. In **Xcode › Settings › Accounts**, sign in with an Apple Account on team TPKP4XK352.
 2. Open `PicoXcodeBridge.xcodeproj`. If this is a new version, set **Version** and **Build** on the target's **General** tab.
-3. Choose the **Pico Xcode Bridge** scheme and **My Mac** as the destination, then **Product › Archive**.
+3. Choose the **Pico MCP Bridge** scheme and **My Mac** as the destination, then **Product › Archive**.
 4. In the Organizer, select the archive and click **Distribute App**. Choose **Direct Distribution**, then **Distribute**. Xcode signs the app with Developer ID, uploads it to Apple's notary service, and staples the ticket once Apple accepts it.
 5. When notarization is done, select the archive and click **Export Notarized App**.
 
@@ -247,12 +252,12 @@ The target signs automatically with team TPKP4XK352 and the hardened runtime. It
 3. In an up-to-date worktree, prepare the update in a new directory. The script checks the stapled ticket, Developer ID signature, embedded update key and build number. It signs and verifies the final ZIP and prepares the feed against the existing release history.
 
    ```sh
-   bash scripts/prepare-release.sh "/path/to/export/Pico Xcode Bridge.app" "/path/to/Sparkle/bin" "/tmp/PicoXcodeBridge-release"
+   bash scripts/prepare-release.sh "/path/to/export/Pico MCP Bridge.app" "/path/to/Sparkle/bin" "/tmp/PicoMCPBridge-release"
    ```
 
 4. In this repository's GitHub Releases, create a draft for the exact tag printed by the script, targeting the archived commit. Attach the generated ZIP under its original name, add release notes and publish it as a stable release. Keep each published archive immutable. Before promoting its feed, download the asset anonymously from the generated enclosure URL and compare its SHA-256 with the staged ZIP.
 5. Copy the staged `appcast.xml` to `updates/appcast.xml`, review the diff, and merge it into `main`. Configure **Settings › Pages › Source › GitHub Actions** once. The **Publish update feed** workflow serves the file at [the stable update URL](https://picomlx.github.io/PicoXcodeBridge/appcast.xml). Its manual dispatch on `main` can publish the initial empty feed or retry a deployment.
-6. From a prior updater-enabled build installed in Applications, run **Check for Updates…**, complete the update, and confirm Pico reconnects. Test automatic download separately with an older build and automatic updates enabled. To withdraw an update, revert the feed entry. To repair users who already installed it, publish a higher build number.
+6. From a prior updater-enabled build installed in Applications, run **Check for Updates…**, complete the update, and confirm Pico reconnects. Check that existing server profiles load and Xcode retains its approval. Test automatic download separately with an older build and automatic updates enabled. To withdraw an update, revert the feed entry. To repair users who already installed it, publish a higher build number.
 
 ### Keep the bundle identifier
 
@@ -297,7 +302,7 @@ Tests/FakeMCPServer/main.swift   the stdio MCP server and skills exporter the te
 Tests/XcodeBridgeCoreTests/      Swift Testing tests
 PicoXcodeBridge.xcodeproj        the app target, which links XcodeBridgeCore
 App/
-  PicoXcodeBridgeApp.swift       the menu-bar app
+  PicoMCPBridgeApp.swift       the menu-bar app
   Info.plist
   PicoXcodeBridge.entitlements   the app group
 ```

@@ -33,6 +33,8 @@ public struct BridgeConfiguration: Sendable {
     }
     /// A session with no open stream is stopped after this long without a request.
     public var idleTimeout: Duration = .seconds(30 * 60)
+    /// Only clients that opt in on the single-VM profile must renew this lease.
+    var vmpalLeaseTimeout: Duration = .seconds(12)
     /// How often open SSE streams get a comment line, to keep clients' idle timers from firing.
     public var heartbeatInterval: Duration = .seconds(15)
     /// The most children at once. Beyond it a new session replaces the least recently used idle one.
@@ -100,6 +102,7 @@ public enum RequestGuard {
 
 extension HTTPField.Name {
     static let mcpSessionID = Self("Mcp-Session-Id")!
+    static let picoSessionLease = Self("Pico-Session-Lease")!
 }
 
 /// MCP streamable HTTP on `127.0.0.1`, passed through to one `xcrun mcpbridge` per session.
@@ -213,6 +216,11 @@ public final class BridgeServer: Sendable {
         case .post: return await post(request, profile: profile)
         case .get: return await get(request, profileID: profile.id)
         case .delete: return await delete(request, profileID: profile.id)
+        case .head where profile.id == "vmpal" && request.headers[.picoSessionLease] == "1":
+            guard let id = request.headers[.mcpSessionID],
+                  let session = await sessions.session(id, profileID: profile.id),
+                  await session.renewLease() else { return Response(status: .notFound) }
+            return Response(status: .noContent)
         default:
             var response = Self.error(.methodNotAllowed, "Use GET, POST or DELETE.")
             response.headers[.allow] = "GET, POST, DELETE"
@@ -241,7 +249,8 @@ public final class BridgeServer: Sendable {
         if case .request(let id) = message.kind, message.method == "initialize" {
             let session: MCPSession
             do {
-                session = try await sessions.create(profile: profile)
+                let leased = profile.id == "vmpal" && request.headers[.picoSessionLease] == "1"
+                session = try await sessions.create(profile: profile, leased: leased)
             } catch {
                 switch error {
                 case .tooManySessions:

@@ -400,7 +400,8 @@ actor MCPSession {
     private let child: StdioChild
     private let heartbeatInterval: Duration
     private let idleTimeout: Duration
-    private let onIdleExpiry: @Sendable (String) async -> Void
+    private let leaseTimeout: Duration?
+    private let onExpiry: @Sendable (String) async -> Void
     private let onExit: @Sendable (String) async -> Void
 
     private struct Stream {
@@ -421,6 +422,8 @@ actor MCPSession {
     private(set) var isClosed = false
     private var heartbeat: Task<Void, Never>?
     private var idleExpiry: Task<Void, Never>?
+    private var leaseDeadline: ContinuousClock.Instant?
+    private var leaseExpiry: Task<Void, Never>?
     private var pumpTask: Task<Void, Never>?
 
     init(
@@ -429,7 +432,8 @@ actor MCPSession {
         profile: BridgeProfile,
         heartbeatInterval: Duration,
         idleTimeout: Duration,
-        onIdleExpiry: @escaping @Sendable (String) async -> Void,
+        leaseTimeout: Duration?,
+        onExpiry: @escaping @Sendable (String) async -> Void,
         onExit: @escaping @Sendable (String) async -> Void
     ) {
         self.id = id
@@ -439,14 +443,42 @@ actor MCPSession {
         self.child = child
         self.heartbeatInterval = heartbeatInterval
         self.idleTimeout = idleTimeout
-        self.onIdleExpiry = onIdleExpiry
+        self.leaseTimeout = leaseTimeout
+        self.onExpiry = onExpiry
         self.onExit = onExit
     }
 
     /// Starts reading the child's output and sets the initial idle deadline.
     func start() {
         pumpTask = Task { await pump() }
+        if leaseTimeout != nil { _ = renewLease() }
         updateTimers()
+    }
+
+    // A half-open GET can outlive the client. Only an authenticated renewal extends
+    // this deadline, independently of SSE traffic, pending calls and child output.
+    private var isActive: Bool {
+        !isClosed && (leaseDeadline.map { $0 > .now } ?? true)
+    }
+
+    func renewLease() -> Bool {
+        guard let leaseTimeout, isActive else { return false }
+        let deadline = ContinuousClock.now + leaseTimeout
+        leaseDeadline = deadline
+        leaseExpiry?.cancel()
+        leaseExpiry = Task { [weak self] in
+            do { try await Task.sleep(until: deadline) }
+            catch { return }
+            await self?.expireLease()
+        }
+        return true
+    }
+
+    private func expireLease() async {
+        guard !Task.isCancelled, !isClosed, !isActive else { return }
+        leaseExpiry = nil
+        close()
+        await onExpiry(id)
     }
 
     var hasOpenStreams: Bool { !pending.isEmpty || serverStream != nil }
@@ -461,7 +493,7 @@ actor MCPSession {
     /// Sends a request to the child and returns the stream that carries what the child writes
     /// for it, ending with the response.
     func open(request line: Data, id requestID: JSONRPCID, progressToken: JSONRPCID?) -> OpenResult {
-        guard !isClosed else { return .closed }
+        guard isActive else { return .closed }
         guard pending[requestID] == nil else { return .duplicateID }
         lastActivity = .now
         let (stream, continuation) = AsyncStream<Data>.makeStream()
@@ -480,7 +512,7 @@ actor MCPSession {
     /// Sends a notification, or a response to a request the child made. Returns `false` when the
     /// session is closed.
     func forward(_ line: Data, cancelling cancelled: JSONRPCID?) -> Bool {
-        guard !isClosed else { return false }
+        guard isActive else { return false }
         lastActivity = .now
         child.send(line)
         // The child won't answer a cancelled request, so its stream would never end.
@@ -491,7 +523,7 @@ actor MCPSession {
 
     /// Opens the stream for server-initiated messages. A newer GET stream replaces an older one.
     func openServerStream() -> AsyncStream<Data>? {
-        guard !isClosed else { return nil }
+        guard isActive else { return nil }
         lastActivity = .now
         serverStream?.continuation.finish()
         let (stream, continuation) = AsyncStream<Data>.makeStream()
@@ -511,6 +543,8 @@ actor MCPSession {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        leaseExpiry?.cancel()
+        leaseExpiry = nil
         heartbeat?.cancel()
         heartbeat = nil
         idleExpiry?.cancel()
@@ -607,7 +641,7 @@ actor MCPSession {
         updateTimers()
     }
 
-    /// Keep exactly one kind of timer armed. The session actor checks stream state and closes
+    /// Alternate SSE heartbeats and idle expiry. The session actor checks stream state and closes
     /// the child in the same turn, so a new request cannot slip between eligibility and expiry.
     private func updateTimers() {
         guard !isClosed else { return }
@@ -638,7 +672,7 @@ actor MCPSession {
         guard !Task.isCancelled, !isClosed, !hasOpenStreams else { return }
         idleExpiry = nil
         close()
-        await onIdleExpiry(id)
+        await onExpiry(id)
     }
 
     private func beat() {
@@ -670,7 +704,7 @@ actor SessionStore {
 
     /// Starts a child process for a new session. At the session limit it stops the least recently
     /// used session that has no open streams, or fails when every session is busy.
-    func create(profile: BridgeProfile) async throws(CreateError) -> MCPSession {
+    func create(profile: BridgeProfile, leased: Bool = false) async throws(CreateError) -> MCPSession {
         guard !isStopping else { throw .tooManySessions }
         if sessions.count >= configuration.maxSessions {
             var candidate: (session: MCPSession, lastActivity: ContinuousClock.Instant)?
@@ -702,7 +736,8 @@ actor SessionStore {
             profile: profile,
             heartbeatInterval: configuration.heartbeatInterval,
             idleTimeout: configuration.idleTimeout,
-            onIdleExpiry: { [weak self] id in await self?.remove(id) },
+            leaseTimeout: leased ? configuration.vmpalLeaseTimeout : nil,
+            onExpiry: { [weak self] id in await self?.remove(id) },
             onExit: { [weak self] id in await self?.childExited(id) }
         )
         sessions[session.id] = session

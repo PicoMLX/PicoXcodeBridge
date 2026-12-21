@@ -14,7 +14,7 @@ feed_url="https://picomlx.github.io/$repo/appcast.xml"
 source_dir=$(cd "$(dirname "$0")/.." && pwd)
 feed="$source_dir/updates/appcast.xml"
 
-[[ -d "$app" && $(basename "$app") == 'Pico Xcode Bridge.app' ]] || fail "Expected the exported Pico Xcode Bridge.app"
+[[ -d "$app" && $(basename "$app") == 'Pico MCP Bridge.app' ]] || fail "Expected the exported Pico MCP Bridge.app"
 [[ ! -e "$output" ]] || fail "Choose a new output directory to avoid reusing stale archives."
 plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
 version=$(plist CFBundleShortVersionString)
@@ -32,7 +32,7 @@ public_key=$("$tools/generate_keys" --account "$bundle_id" -p)
 [[ -n $public_key && $(plist SUPublicEDKey) == "$public_key" ]] || fail "The embedded public key differs from the $bundle_id Keychain account."
 
 tag="$version-$build"
-asset="$repo-$tag.zip"
+asset="PicoMCPBridge-$tag.zip"
 asset_url="$repo_url/releases/download/$tag/$asset"
 # Work beside the destination so the final rename stays on the same filesystem.
 stage=$(mktemp -d "$(dirname "$output")/prepare-release.XXXXXXXX")
